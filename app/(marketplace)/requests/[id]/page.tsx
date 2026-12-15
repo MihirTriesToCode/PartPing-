@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -11,7 +11,7 @@ import {
   Phone,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { ResponseStatus } from "@/lib/supabase/types";
+import type { Fulfillment, ResponseStatus } from "@/lib/supabase/types";
 import { formatWorkOrderId } from "@/lib/draft-request";
 import { formatTelUrl, formatWhatsAppUrl } from "@/lib/utils/phone";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +41,7 @@ interface ResponseRow {
   industrial_area: string;
   distance_km: number;
   status: ResponseStatus;
+  fulfillment: Fulfillment | null;
   price: number | null;
   quantity: number | null;
   mode: string | null;
@@ -103,6 +104,8 @@ export default function RequestDetailPage() {
   const [myOrgId, setMyOrgId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
+  const latestLoad = useRef(0);
+  const [reviewed, setReviewed] = useState("");
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [fulfilling, setFulfilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,21 +116,21 @@ export default function RequestDetailPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    setError(null);
+    const load = ++latestLoad.current;
     try {
       const supabase = createClient();
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (user) {
-        const { data: org } = await supabase
-          .from("organizations")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
-        setMyOrgId(org?.id ?? null);
-      }
+      if (!user) throw new Error("Sign in again to view this request.");
+      const { data: org } = await supabase
+        .from("organizations")
+        .select("id")
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      if (load !== latestLoad.current) return;
+      setMyOrgId(org?.id ?? null);
 
       const { data: reqData, error: reqErr } = await supabase
         .from("requests")
@@ -137,44 +140,51 @@ export default function RequestDetailPage() {
         .eq("id", requestId)
         .single();
 
-      if (reqErr) throw reqErr;
-      setRequest(reqData as RequestDetail);
+      if (reqErr) throw new Error("Request unavailable.");
 
       const { count: targetCount } = await supabase
         .from("request_targets")
         .select("id", { count: "exact", head: true })
         .eq("request_id", requestId);
 
-      setPingedCount(targetCount ?? 0);
-
-      const { data: respData } = await supabase.rpc("get_request_responses", {
+      const { data: respData, error: responseError } = await supabase.rpc("get_request_responses", {
         p_request_id: requestId,
       });
 
-      setResponses((respData ?? []) as ResponseRow[]);
-
-      if (reqData.status === "accepted" || reqData.status === "fulfilled") {
-        const { data: contactRows } = await supabase.rpc(
-          "get_accepted_contacts",
-          { p_request_id: requestId }
-        );
-        if (contactRows && contactRows.length > 0) {
-          setContacts(contactRows[0]);
-        }
-      } else {
-        setContacts(null);
-      }
+      if (responseError) throw new Error("Could not refresh quotes.");
+      const { data: contacts, error: contactError } = reqData.status === "accepted"
+        ? await supabase.rpc("get_accepted_contacts", { p_request_id: requestId })
+        : { data: [], error: null };
+      if (load !== latestLoad.current) return;
+      setRequest(reqData as RequestDetail);
+      setPingedCount(targetCount ?? 0);
+      setResponses(respData ?? []);
+      setContacts(contacts?.[0] ?? null);
+      setError(contactError ? "Contact refresh failed. Please reload." : null);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load request details."
-      );
+      if (load !== latestLoad.current) return;
+      setContacts(null);
+      setRequest(null);
+      setError(err instanceof Error ? err.message : "Could not load request details.");
     } finally {
-      setLoading(false);
+      if (load === latestLoad.current) setLoading(false);
     }
   }, [requestId]);
 
   useEffect(() => {
     void loadData();
+    function refresh() {
+      if (document.hidden) {
+        latestLoad.current++;
+        setContacts(null);
+      } else void loadData();
+    }
+    const invalidate = () => { latestLoad.current++; };
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      invalidate();
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [loadData]);
 
   // Realtime updates for responses, targets, and request status
@@ -225,18 +235,24 @@ export default function RequestDetailPage() {
     };
   }, [requestId, loadData]);
 
-  async function handleAccept(responseId: string) {
+  async function handleAccept(response: ResponseRow) {
     if (!request) return;
-    setAcceptingId(responseId);
+    setAcceptingId(response.id);
     setError(null);
     try {
       const supabase = createClient();
       const { error: rpcErr } = await supabase.rpc("accept_request_response", {
         p_request_id: request.id,
-        p_response_id: responseId,
+        p_response_id: response.id,
+        p_quoted_at: response.created_at,
+        p_reviewed: reviewed === response.id + response.created_at,
       });
 
-      if (rpcErr) throw rpcErr;
+      if (rpcErr) {
+        await loadData();
+        setReviewed("");
+        throw new Error(rpcErr.message);
+      }
       await loadData();
     } catch (err) {
       setError(
@@ -247,22 +263,24 @@ export default function RequestDetailPage() {
     }
   }
 
-  async function handleMarkFulfilled() {
-    if (!request) return;
+  async function handleClose() {
+    if (!request || (request.status !== "open" && request.status !== "accepted")) return;
+    if (!window.confirm(request.status === "open"
+      ? "Cancel this request and stop accepting quotes?" : "Confirm you have received the full batch? Contact details will close.")) return;
     setFulfilling(true);
     setError(null);
     try {
       const supabase = createClient();
-      const { error: updateErr } = await supabase
-        .from("requests")
-        .update({ status: "fulfilled" })
-        .eq("id", request.id);
-
-      if (updateErr) throw updateErr;
+      const { error: updateErr } = await supabase.rpc("close_ping", {
+        p_request: request.id,
+        p_expected: request.status,
+        p_result: request.status === "open" ? "cancelled" : "fulfilled",
+      });
+      if (updateErr) throw new Error(updateErr.message);
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not mark fulfilled."
+        err instanceof Error ? err.message : "Could not close this request."
       );
     } finally {
       setFulfilling(false);
@@ -314,8 +332,9 @@ export default function RequestDetailPage() {
     request.quantity
   }).`;
 
+  const delivery = responses.find((r) => r.id === request.accepted_response_id)?.fulfillment === "delivery";
   const dealerPin =
-    contacts && contacts.responder_lat && contacts.responder_lng
+    !delivery && contacts && contacts.responder_lat && contacts.responder_lng
       ? toPercent(contacts.responder_lat, contacts.responder_lng)
       : null;
 
@@ -331,12 +350,12 @@ export default function RequestDetailPage() {
           {workOrderId}
         </div>
         <div className="font-mono text-lg font-bold tracking-widest text-[#FF5B00]">
-          {formatElapsed(request.created_at, nowMs)}
+          {activeStepIdx === 0 || activeStepIdx === 1 ? formatElapsed(request.created_at, nowMs) : request.status.toUpperCase()}
         </div>
       </div>
 
       {/* Status Stepper (Open -> Accepted -> Fulfilled) */}
-      <div className="grid grid-cols-3 border border-black bg-white">
+      {request.status !== "cancelled" && <div className="grid grid-cols-3 border border-black bg-white">
         {STEPPER_STEPS.map((step, idx) => {
           const isCurrent = request.status === step;
           const isCompleted = activeStepIdx > idx;
@@ -344,7 +363,7 @@ export default function RequestDetailPage() {
             <div
               key={step}
               className={cn(
-                "border-r border-black px-3 py-2.5 font-mono text-xs font-bold uppercase tracking-widest last:border-r-0",
+                "border-r border-black px-1 py-2.5 font-mono text-center text-[11px] font-bold uppercase sm:tracking-widest last:border-r-0",
                 isCurrent
                   ? "bg-[#FF5B00] text-white"
                   : isCompleted
@@ -356,7 +375,7 @@ export default function RequestDetailPage() {
             </div>
           );
         })}
-      </div>
+      </div>}
 
       {/* Header + Live Pinged/Responded Counter */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black pb-4">
@@ -379,15 +398,20 @@ export default function RequestDetailPage() {
               MY REQUESTS
             </Button>
           </Link>
+          {isRequester && request.status === "open" && (
+            <Button variant="outline" size="sm" disabled={fulfilling || !!acceptingId} onClick={handleClose}>
+              Cancel request
+            </Button>
+          )}
           {isRequester && request.status === "accepted" && (
             <Button
               variant="signal"
               size="sm"
               disabled={fulfilling}
-              onClick={handleMarkFulfilled}
+              onClick={handleClose}
             >
               <CheckCircle2 className="mr-1.5 h-4 w-4" />
-              {fulfilling ? "UPDATING..." : "MARK FULFILLED"}
+              {fulfilling ? "UPDATING..." : "CONFIRM RECEIPT"}
             </Button>
           )}
         </div>
@@ -424,7 +448,7 @@ export default function RequestDetailPage() {
         <Card>
           <CardHeader>
             <CardTitle className="font-mono text-xs font-bold uppercase tracking-widest">
-              PICKUP &amp; CONTACT UNLOCKED · {workOrderId}
+              {delivery ? "SUPPLIER DELIVERY" : "BUYER PICKUP"} &amp; CONTACT · {workOrderId}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -441,10 +465,9 @@ export default function RequestDetailPage() {
                   </span>
                 </p>
                 <p className="text-neutral-700">
-                  ADDRESS:{" "}
+                  {delivery ? "Confirm your delivery gate and arrival time by phone." : "Pickup at "}
                   <span className="font-bold text-black">
-                    {contacts.responder_address ||
-                      contacts.responder_industrial_area}
+                    {!delivery && (contacts.responder_address || contacts.responder_industrial_area)}
                   </span>
                 </p>
                 <div className="flex flex-wrap gap-2 pt-2">
@@ -529,7 +552,9 @@ export default function RequestDetailPage() {
           <Card>
             <CardContent className="py-10 text-center">
               <p className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
-                WAITING FOR RESPONSES FROM {pingedCount} PINGED SHOPS.
+                {!isRequester ? "No quote submitted." : request.status !== "open" ? "Request closed." :
+                pingedCount ? `Waiting for responses from ${pingedCount} supplier(s).` :
+                  "No active desks reached. Try a wider radius or call your usual contacts."}
               </p>
             </CardContent>
           </Card>
@@ -576,10 +601,16 @@ export default function RequestDetailPage() {
                     <p className="font-mono text-sm font-bold">
                       {resp.price !== null ? `₹${resp.price}` : "PRICE TBD"}
                       {resp.quantity !== null ? ` · QTY ${resp.quantity}` : ""}
-                      {resp.eta_minutes !== null
-                        ? ` · ETA ${resp.eta_minutes} MIN`
+                      {resp.eta_minutes !== null && resp.fulfillment
+                        ? ` · ${resp.fulfillment === "pickup" ? "PICKUP READY" : "DELIVERED"} IN ${resp.eta_minutes} MIN FROM QUOTE`
                         : ""}
                     </p>
+                    {resp.fulfillment && (
+                      <p className="text-sm text-neutral-600">
+                        {resp.fulfillment === "pickup" ? "Buyer arranges pickup" : "Supplier handles delivery"}
+                        {" · Quoted "}{new Date(resp.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
+                      </p>
+                    )}
                     {resp.note && (
                       <p className="font-mono text-xs text-neutral-600">
                         {resp.note}
@@ -590,14 +621,20 @@ export default function RequestDetailPage() {
                   {isRequester &&
                     request.status === "open" &&
                     resp.status === "have_it" && (
-                      <Button
-                        variant="signal"
-                        size="sm"
-                        disabled={acceptingId === resp.id}
-                        onClick={() => handleAccept(resp.id)}
-                      >
-                        {acceptingId === resp.id ? "ACCEPTING..." : "ACCEPT"}
-                      </Button>
+                      resp.fulfillment ? (
+                        <div className="max-w-xs space-y-2">
+                          <label className="flex items-start gap-2 text-sm">
+                            <input type="checkbox" className="mt-1" checked={reviewed === resp.id + resp.created_at}
+                              onChange={(e) => setReviewed(e.target.checked ? resp.id + resp.created_at : "")} />
+                            I checked the part against our records and reviewed the handoff terms.
+                          </label>
+                          <Button variant="signal" size="sm"
+                            disabled={!!acceptingId || fulfilling || reviewed !== resp.id + resp.created_at}
+                            onClick={() => handleAccept(resp)}>
+                            {acceptingId === resp.id ? "Accepting..." : resp.fulfillment === "pickup" ? "Accept pickup" : "Accept delivery"}
+                          </Button>
+                        </div>
+                      ) : <p>Supplier must refresh this quote with handoff details.</p>
                     )}
                 </CardContent>
               </Card>

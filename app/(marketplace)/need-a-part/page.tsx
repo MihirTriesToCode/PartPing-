@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Camera, Loader2, Plus, Trash2 } from "lucide-react";
+import { hasBackend } from "@/lib/env";
 import { createClient } from "@/lib/supabase/client";
-import type { RequestUrgency } from "@/lib/supabase/types";
+import type { Json, RequestUrgency } from "@/lib/supabase/types";
 import { NAGPUR_ZONES } from "@/lib/constants/nagpur-zones";
 import {
   CATEGORY_SPEC_FIELDS,
@@ -32,6 +33,8 @@ const URGENCY_OPTIONS: { value: RequestUrgency; label: string; sub: string }[] =
 export default function NeedAPartPage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const restored = useRef(false);
+  const submissionId = useRef<string | null>(null);
   const manualFormRef = useRef<HTMLFormElement>(null);
 
   const [title, setTitle] = useState("");
@@ -124,47 +127,22 @@ export default function NeedAPartPage() {
           autoSubmitPending: false,
         };
 
-        const { data: created, error: reqError } = await supabase
-          .from("requests")
-          .insert({
-            requester_org_id: orgId,
-            title: payload.title,
-            category: payload.category,
-            specs: payload.specs,
-            quantity: payload.quantity,
-            urgency: payload.urgency,
-            radius_km: payload.radius_km,
-            photo_url: payload.photo_url,
-            ai_extracted: payload.ai_extracted as never,
-            status: "open",
-          })
-          .select("id")
-          .single();
-
-        if (reqError) throw reqError;
-
-        const { data: nearbyOrgs } = await supabase.rpc("find_nearby_orgs", {
-          request_id: created.id,
+        submissionId.current ??= crypto.randomUUID();
+        const { data: requestId, error: reqError } = await supabase.rpc("send_ping", {
+          p_id: submissionId.current,
+          p_org: orgId,
+          p_draft: {
+            title: payload.title, category: payload.category, specs: payload.specs,
+            quantity: payload.quantity, urgency: payload.urgency,
+            radius_km: payload.radius_km, photo_url: payload.photo_url,
+            ai_extracted: payload.ai_extracted as Json,
+          },
+          p_listing: null,
         });
-
-        if (nearbyOrgs && nearbyOrgs.length > 0) {
-          const targets = nearbyOrgs.slice(0, 15).map((org) => ({
-            request_id: created.id,
-            org_id: org.org_id,
-            match_reason:
-              org.match_reason === "stock_match" ? "stock_match" : "category",
-          })) as {
-            request_id: string;
-            org_id: string;
-            match_reason: "category" | "stock_match";
-          }[];
-
-          await supabase.from("request_targets").insert(targets);
-        }
-
+        if (reqError) throw new Error(reqError.message);
         clearDraftRequest();
         setGateOpen(false);
-        router.push(`/requests/${created.id}`);
+        router.push(`/requests/${requestId}`);
         router.refresh();
       } catch (err) {
         setSubmitError(
@@ -190,6 +168,8 @@ export default function NeedAPartPage() {
 
   // Restore draft on mount (e.g. after Google OAuth redirect)
   useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
     const draft = loadDraftRequest();
     if (!draft) return;
 
@@ -219,39 +199,18 @@ export default function NeedAPartPage() {
     }
     if (draft.ai_extracted) setAiExtracted(draft.ai_extracted);
 
-    if (!draft.autoSubmitPending) return;
-
-    (async () => {
-      try {
-        const supabase = createClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (!user) return;
-
-        const { data: org } = await supabase
-          .from("organizations")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
-
-        if (!org?.id) {
-          setGateStep("onboarding");
-          setGateOpen(true);
-          return;
-        }
-
-        await submitRequestForOrg(org.id, draft);
-      } catch {
-        // Ignore if env placeholders
-      }
-    })();
-  }, [submitRequestForOrg]);
+    // Do not send from an effect. Redirects and reloads can replay a draft.
+    if (draft.autoSubmitPending) {
+      setSubmitError("Draft restored. Review the details and press Send request.");
+    }
+  }, []);
 
   async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setUploadedPhotoUrl(null);
+    setAiExtracted(null);
     setExtractError(null);
     setConfidence(null);
     const localUrl = URL.createObjectURL(file);
@@ -437,7 +396,7 @@ export default function NeedAPartPage() {
           size="lg"
           className="h-14 w-full text-sm"
           onClick={() => fileInputRef.current?.click()}
-          disabled={extracting}
+          disabled={extracting || !hasBackend}
         >
           {extracting ? (
             <>
@@ -452,6 +411,10 @@ export default function NeedAPartPage() {
           )}
         </Button>
 
+        <p className="text-center text-xs text-neutral-600">
+          {hasBackend ? "Only use non-sensitive photos. Uploads are public and sent for automated extraction. Check each result."
+            : "Photo upload and sending are offline. You can preview the manual form."}
+        </p>
         <div className="text-center">
           <button
             type="button"
@@ -735,6 +698,11 @@ export default function NeedAPartPage() {
           </div>
         </div>
 
+        <p className="text-sm text-neutral-600">
+          Check all markings before sending. Up to 15 nearby organizations can reply with
+          buyer pickup or supplier delivery. Routing uses your registered location.
+        </p>
+        {!hasBackend && <p className="border p-3 text-sm">Local preview. Requests are disabled until Supabase is connected.</p>}
         {submitError && (
           <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">
             {submitError}
@@ -746,7 +714,7 @@ export default function NeedAPartPage() {
           variant="signal"
           size="lg"
           className="h-14 w-full text-sm"
-          disabled={submitting || extracting}
+          disabled={!hasBackend || submitting || extracting}
         >
           {submitting ? "DISPATCHING PING..." : "SEND REQUEST"}
         </Button>

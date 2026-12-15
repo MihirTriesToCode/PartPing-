@@ -31,6 +31,9 @@ export async function middleware(request: NextRequest) {
     supabaseUrl.includes("your-project-ref") ||
     supabaseAnonKey.startsWith("your-")
   ) {
+    if (isProtectedPath(pathname)) {
+      return NextResponse.redirect(new URL("/login", request.url));
+    }
     return supabaseResponse;
   }
 
