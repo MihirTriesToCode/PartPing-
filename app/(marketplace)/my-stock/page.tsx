@@ -31,10 +31,12 @@ export default function MyStockPage() {
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState("");
   const [mode, setMode] = useState<ListingMode>("sell");
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const loadStock = useCallback(async () => {
     setLoading(true);
+    setError("");
     try {
       const supabase = createClient();
       const {
@@ -42,12 +44,13 @@ export default function MyStockPage() {
       } = await supabase.auth.getUser();
       if (!user) return;
 
-      const { data: org } = await supabase
+      const { data: org, error: orgError } = await supabase
         .from("organizations")
         .select("id")
         .eq("owner_id", user.id)
         .maybeSingle();
 
+      if (orgError) throw orgError;
       if (!org?.id) {
         setNeedsOnboarding(true);
         return;
@@ -56,13 +59,16 @@ export default function MyStockPage() {
       setOrgId(org.id);
       setNeedsOnboarding(false);
 
-      const { data } = await supabase
+      const { data, error: stockError } = await supabase
         .from("listings")
         .select("id, name, category, quantity, price, mode")
         .eq("org_id", org.id)
         .order("updated_at", { ascending: false });
 
+      if (stockError) throw stockError;
       setListings((data ?? []) as ListingItem[]);
+    } catch {
+      setError("Could not load your inventory. Refresh and try again.");
     } finally {
       setLoading(false);
     }
@@ -79,11 +85,13 @@ export default function MyStockPage() {
       return;
     }
 
+    if (!name.trim()) return setError("Enter the full part marking.");
+    setError("");
     setSaving(true);
     try {
       const supabase = createClient();
       const parsedPrice = price.trim() ? Number(price) : null;
-      await supabase.from("listings").insert({
+      const { error: insertError } = await supabase.from("listings").insert({
         org_id: orgId,
         name: name.trim(),
         category,
@@ -93,18 +101,23 @@ export default function MyStockPage() {
         source: "manual",
       });
 
+      if (insertError) throw insertError;
       setName("");
       setPrice("");
       setQuantity(1);
       await loadStock();
+    } catch {
+      setError("Could not confirm publication. Check your inventory before trying again.");
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm("Remove this listing? Open quotes against it can no longer be accepted.")) return;
     const supabase = createClient();
-    await supabase.from("listings").delete().eq("id", id);
+    const { error } = await supabase.from("listings").delete().eq("id", id);
+    if (error) return setError("Could not remove listing. Refresh and try again.");
     await loadStock();
   }
 
@@ -119,10 +132,11 @@ export default function MyStockPage() {
         </h1>
       </div>
 
+      {error && <p role="alert" className="border border-red-700 p-3 text-sm text-red-800">{error}</p>}
       <Card>
         <CardHeader>
           <CardTitle className="font-mono text-xs font-bold uppercase tracking-widest">
-            ADD SPARE PART TO INVENTORY
+            LIST SURPLUS STOCK
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -168,7 +182,9 @@ export default function MyStockPage() {
                 </span>
                 <Input
                   type="number"
-                  min={0}
+                  min={1}
+                  required
+                  aria-label="Quantity"
                   value={quantity}
                   onChange={(e) => setQuantity(Number(e.target.value) || 0)}
                   className="w-20 text-right"
@@ -181,6 +197,9 @@ export default function MyStockPage() {
                 <Input
                   type="number"
                   placeholder="380"
+                  min={0}
+                  step="0.01"
+                  aria-label="Price per unit"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   className="w-24 text-right"
@@ -203,8 +222,12 @@ export default function MyStockPage() {
             </div>
 
             <div className="bg-neutral-50 p-3">
-              <Button type="submit" disabled={saving}>
-                {saving ? "SAVING..." : "ADD TO STOCK"}
+              <p className="mb-3 text-sm">
+                Anyone can see this marking, business name, area, available quantity and unit price.
+                Only list excess stock you can release.
+              </p>
+              <Button type="submit" disabled={saving || loading}>
+                {saving ? "SAVING..." : "Publish listing"}
               </Button>
             </div>
           </form>

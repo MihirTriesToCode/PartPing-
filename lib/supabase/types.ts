@@ -13,6 +13,7 @@ export type RequestUrgency = "critical" | "today" | "this_week";
 export type RequestStatus = "open" | "accepted" | "fulfilled" | "cancelled";
 export type MatchReason = "category" | "stock_match";
 export type ResponseStatus = "have_it" | "cant_help" | "accepted" | "declined";
+export type Fulfillment = "pickup" | "delivery";
 export type ResponseMode = "sell" | "lend";
 
 export type Database = {
@@ -108,6 +109,7 @@ export type Database = {
       requests: {
         Row: {
           id: string;
+          listing_id: string | null;
           requester_org_id: string;
           title: string;
           category: string;
@@ -185,6 +187,7 @@ export type Database = {
           id: string;
           request_id: string;
           org_id: string;
+          fulfillment: Fulfillment | null;
           status: ResponseStatus;
           price: number | null;
           quantity: number | null;
@@ -222,6 +225,32 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      send_ping: {
+        Args: { p_id: string; p_org: string; p_draft: Json; p_listing: string | null };
+        Returns: string;
+      };
+      reply_to_ping: {
+        Args: {
+          p_request: string;
+          p_org: string;
+          p_status: "have_it" | "cant_help";
+          p_method: Fulfillment | null;
+          p_price: number | null;
+          p_mode: ResponseMode | null;
+          p_eta: number | null;
+          p_note: string | null;
+          p_checked: boolean;
+        };
+        Returns: undefined;
+      };
+      close_ping: {
+        Args: {
+          p_request: string;
+          p_expected: "open" | "accepted";
+          p_result: "cancelled" | "fulfilled";
+        };
+        Returns: undefined;
+      };
       find_nearby_orgs: {
         Args: { request_id: string };
         Returns: {
@@ -256,6 +285,8 @@ export type Database = {
         Returns: {
           listing_id: string;
           listing_name: string;
+          can_request: boolean;
+          updated_at: string;
           category: string;
           specs: Json;
           quantity: number;
@@ -294,6 +325,7 @@ export type Database = {
           industrial_area: string;
           distance_km: number;
           status: ResponseStatus;
+          fulfillment: Fulfillment | null;
           price: number | null;
           quantity: number | null;
           mode: string | null;
@@ -303,7 +335,7 @@ export type Database = {
         }[];
       };
       accept_request_response: {
-        Args: { p_request_id: string; p_response_id: string };
+        Args: { p_request_id: string; p_response_id: string; p_quoted_at: string; p_reviewed: boolean };
         Returns: undefined;
       };
       get_incoming_targets: {

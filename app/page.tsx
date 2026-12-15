@@ -1,152 +1,59 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { ArrowRight, Camera } from "lucide-react";
+import { ArrowUpRight, Plus, RadioTower } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { Button } from "@/components/ui/button";
-
-const TICKER_ITEMS = [
-  "SKF 6205 FOUND · HINGNA · 11 MIN",
-  "FENNER B-52 V-BELT · MIHAN · 6 MIN",
-  "FESTO 5/2 SOLENOID VALVE · BUTIBORI · 14 MIN",
-  "OMRON M12 PROXIMITY SENSOR · KALMESHWAR · 9 MIN",
-  "L&T MNX 25A CONTACTOR · HINGNA · 8 MIN",
-];
-
-const STEPS = [
-  {
-    num: "01",
-    title: "SNAP",
-    body: "Capture the broken bearing, valve, belt, or sensor. Gemini extracts specs into an editable work-order sheet.",
-  },
-  {
-    num: "02",
-    title: "PING",
-    body: "PostGIS matches and alerts verified dealers, factories, and repair shops within your Nagpur MIDC/MIHAN radius.",
-  },
-  {
-    num: "03",
-    title: "PICKUP",
-    body: "Compare live quotes and ETA. Accept the best offer to unlock direct Call and WhatsApp pickup details.",
-  },
-];
+import { BearingDrawing } from "@/components/bearing-drawing";
+import { StockBrowser } from "@/components/stock-browser";
 
 export default async function HomePage() {
-  let isAuthenticated = false;
+  // Session presence only selects navigation. Protected operations check access separately.
+  let signedIn = false;
   const hasSupabaseCookie = cookies()
     .getAll()
     .some((cookie) => cookie.name.startsWith("sb-"));
 
   if (hasSupabaseCookie) {
     try {
-      const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      isAuthenticated = Boolean(session?.user);
+      const { data } = await createClient().auth.getSession();
+      signedIn = Boolean(data.session?.user);
     } catch {
-      isAuthenticated = false;
+      // A missing Supabase configuration still allows the local catalog.
     }
   }
 
   return (
-    <div className="min-h-screen bg-white text-black">
-      {/* Thin Top Status Ticker */}
-      <div className="overflow-hidden border-b border-black bg-black py-2 text-white">
-        <div className="animate-ticker font-mono text-[11px] font-bold uppercase tracking-widest">
-          {[...TICKER_ITEMS, ...TICKER_ITEMS].map((item, idx) => (
-            <span key={idx} className="mx-6 inline-flex items-center gap-2 whitespace-nowrap">
-              <span className="inline-block h-1.5 w-1.5 bg-[#FF5B00]" />
-              {item}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* Top Bar */}
-      <header className="border-b border-black">
-        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4 md:px-8">
-          <Link href="/" className="text-xl font-bold tracking-tight">
-            PARTPING
+    <div className="mx-auto max-w-[1240px] px-4 pb-16 sm:px-8">
+      <header className="flex h-[76px] items-center justify-between gap-3">
+        <Link href="/" className="flex items-center gap-2 text-xl font-black tracking-tighter sm:text-2xl">
+          <RadioTower size={26} strokeWidth={2.5} className="text-[#e34e00]"/>PARTPING
+        </Link>
+        <nav className="flex items-center gap-4 text-sm font-semibold sm:gap-8">
+          <Link href="/requests" className="hidden hover:underline sm:block">My requests</Link>
+          <Link href="/my-stock" className="flex items-center gap-1 hover:underline"><Plus size={15}/>List stock</Link>
+          <Link href={signedIn ? "/incoming" : "/login"} className="border border-black px-3 py-2 hover:bg-black hover:text-white">
+            {signedIn ? "Inbox" : "Log in"}
           </Link>
-          <div className="flex items-center gap-4">
-            <Link
-              href="/nearby-stock"
-              className="font-mono text-xs font-bold uppercase tracking-wider hover:underline"
-            >
-              Nearby stock
-            </Link>
-            <Link href={isAuthenticated ? "/incoming" : "/login"}>
-              <Button size="sm" variant="outline">
-                {isAuthenticated ? "Dashboard" : "Log in"}
-              </Button>
-            </Link>
-          </div>
-        </div>
+        </nav>
       </header>
-
-      {/* Hero */}
-      <main className="mx-auto max-w-5xl px-4 py-12 md:px-8 md:py-20">
-        <div className="space-y-6">
-          <div className="inline-flex items-center gap-2 border border-black bg-neutral-50 px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-widest">
-            <span className="h-2 w-2 bg-[#FF5B00]" />
-            NAGPUR INDUSTRIAL SPARE PARTS · HINGNA · MIHAN · BUTIBORI · KALMESHWAR
-          </div>
-
-          <h1 className="max-w-3xl text-4xl font-bold leading-[1.03] tracking-tight sm:text-6xl md:text-7xl">
-            Line stopped.
-            <br />
-            Part missing.
-            <br />
-            Find it in minutes.
-          </h1>
-
-          <p className="max-w-xl font-mono text-sm text-neutral-700">
-            Two-sided urgent spare-parts dispatch for Nagpur factories, dealers,
-            and repair shops.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-4 pt-2">
-            <Link href="/need-a-part">
-              <Button variant="signal" size="lg" className="h-14 px-8 text-sm">
-                <Camera className="mr-2 h-5 w-5" />
-                Snap the part
-              </Button>
-            </Link>
-            <Link href="/nearby-stock">
-              <Button variant="outline" size="lg" className="h-14 px-6 text-sm">
-                Browse nearby stock
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
+      <main className="space-y-8">
+        <section className="relative isolate flex items-center overflow-hidden border border-black bg-[#ff6425]">
+          <div className="z-10 px-5 py-7 sm:px-10 sm:py-10">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-[.15em]">Nagpur / Industrial spares</p>
+            <h1 className="mb-4 mt-5 text-[clamp(2.4rem,5vw,4.65rem)] font-bold leading-[.98] tracking-[-.065em]">
+              Find local parts.<br/>Keep lines moving.
+            </h1>
+            <p className="max-w-[27rem] text-sm font-medium sm:text-base">
+              Search surplus stock or ask nearby suppliers for a quote. Arrange pickup or supplier delivery.
+            </p>
+            <Link href="/need-a-part" className="mt-6 inline-flex items-center gap-5 bg-black px-5 py-3 text-sm font-bold text-white transition hover:bg-neutral-800">
+              Request a part <ArrowUpRight size={18}/>
             </Link>
           </div>
-        </div>
-
-        {/* 3 Numbered Steps Bordered Grid */}
-        <section className="mt-16 border border-black bg-white shadow-[4px_4px_0_#000] md:mt-20">
-          <div className="border-b border-black bg-neutral-50 px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest">
-            WORK ORDER FLOW
-          </div>
-          <div className="grid divide-y divide-black md:grid-cols-3 md:divide-x md:divide-y-0">
-            {STEPS.map((step) => (
-              <div key={step.num} className="p-6">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-500">
-                    STEP {step.num}
-                  </span>
-                  <span className="border border-black px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-widest">
-                    {step.title}
-                  </span>
-                </div>
-                <h2 className="mt-4 text-2xl font-bold tracking-tight">
-                  {step.title}
-                </h2>
-                <p className="mt-2 font-mono text-xs leading-relaxed text-neutral-700">
-                  {step.body}
-                </p>
-              </div>
-            ))}
+          <div className="absolute inset-y-0 right-0 hidden w-[42%] md:block">
+            <BearingDrawing/>
           </div>
         </section>
+        <StockBrowser/>
       </main>
     </div>
   );

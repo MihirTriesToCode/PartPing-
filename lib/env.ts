@@ -15,6 +15,13 @@ function requireEnv(value: string | undefined, name: string): string {
   return value;
 }
 
+export const hasBackend = Boolean(
+  process.env.NEXT_PUBLIC_SUPABASE_URL &&
+  !process.env.NEXT_PUBLIC_SUPABASE_URL.includes("your-project-ref") &&
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY &&
+  !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY.startsWith("your-")
+);
+
 export const publicEnv = {
   get supabaseUrl(): string {
     return requireEnv(

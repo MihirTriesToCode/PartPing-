@@ -24,6 +24,19 @@ export async function middleware(request: NextRequest) {
   const supabaseAnonKey =
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY;
 
+  // Keep the offline catalog public, but account pages need a configured backend.
+  if (
+    !supabaseUrl ||
+    !supabaseAnonKey ||
+    supabaseUrl.includes("your-project-ref") ||
+    supabaseAnonKey.startsWith("your-")
+  ) {
+    if (isProtectedPath(pathname)) {
+      return NextResponse.redirect(new URL("/login", request.url));
+    }
+    return supabaseResponse;
+  }
+
   const hasSupabaseCookie = request.cookies
     .getAll()
     .some((cookie) => cookie.name.startsWith("sb-"));
@@ -31,29 +44,13 @@ export async function middleware(request: NextRequest) {
   // Fast path when no Supabase session cookie exists: avoid unnecessary
   // Supabase client creation and auth network calls on every navigation/refresh.
   if (!hasSupabaseCookie) {
-    if (
-      isProtectedPath(pathname) &&
-      supabaseUrl &&
-      supabaseAnonKey &&
-      !supabaseUrl.includes("your-project-ref") &&
-      !supabaseAnonKey.startsWith("your-")
-    ) {
+    if (isProtectedPath(pathname)) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/login";
       loginUrl.search = "";
       loginUrl.searchParams.set("next", `${pathname}${search}`);
       return NextResponse.redirect(loginUrl);
     }
-    return supabaseResponse;
-  }
-
-  // Allow local static builds/dev when env vars are still placeholders.
-  if (
-    !supabaseUrl ||
-    !supabaseAnonKey ||
-    supabaseUrl.includes("your-project-ref") ||
-    supabaseAnonKey.startsWith("your-")
-  ) {
     return supabaseResponse;
   }
 

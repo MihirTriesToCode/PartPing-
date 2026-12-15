@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { Json, ResponseMode } from "@/lib/supabase/types";
+import type { Fulfillment, ResponseMode } from "@/lib/supabase/types";
 import { formatWorkOrderId } from "@/lib/draft-request";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,11 +47,11 @@ export function HaveItSheet({
   onSubmitted,
 }: HaveItSheetProps) {
   const [price, setPrice] = useState("");
-  const [quantity, setQuantity] = useState(1);
+  const [method, setMethod] = useState<Fulfillment>("pickup");
+  const [checked, setChecked] = useState(false);
   const [mode, setMode] = useState<ResponseMode>("sell");
   const [etaMinutes, setEtaMinutes] = useState(30);
   const [note, setNote] = useState("");
-  const [addToStock, setAddToStock] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,11 +60,11 @@ export function HaveItSheet({
     setPrice(
       target.my_response_price !== null ? String(target.my_response_price) : ""
     );
-    setQuantity(target.quantity || 1);
+    setMethod("pickup");
+    setChecked(false);
     setMode("sell");
     setEtaMinutes(target.my_response_eta ?? 30);
     setNote("");
-    setAddToStock(true);
     setError(null);
   }, [target]);
 
@@ -81,63 +81,18 @@ export function HaveItSheet({
       const supabase = createClient();
       const parsedPrice = price.trim() ? Number(price) : null;
 
-      const { error: respErr } = await supabase.from("responses").upsert(
-        {
-          request_id: target.request_id,
-          org_id: orgId,
-          status: "have_it",
-          price:
-            parsedPrice !== null && !Number.isNaN(parsedPrice)
-              ? parsedPrice
-              : null,
-          quantity,
-          mode,
-          eta_minutes: etaMinutes,
-          note: note.trim() || null,
-        },
-        { onConflict: "request_id,org_id" }
-      );
-
-      if (respErr) throw respErr;
-
-      if (addToStock) {
-        const { data: existing } = await supabase
-          .from("listings")
-          .select("id")
-          .eq("org_id", orgId)
-          .ilike("name", target.title)
-          .maybeSingle();
-
-        if (existing?.id) {
-          await supabase
-            .from("listings")
-            .update({
-              quantity,
-              price:
-                parsedPrice !== null && !Number.isNaN(parsedPrice)
-                  ? parsedPrice
-                  : null,
-              mode,
-              source: "response",
-            })
-            .eq("id", existing.id);
-        } else {
-          await supabase.from("listings").insert({
-            org_id: orgId,
-            name: target.title,
-            category: target.category,
-            specs: (target.specs ?? {}) as Json,
-            quantity,
-            price:
-              parsedPrice !== null && !Number.isNaN(parsedPrice)
-                ? parsedPrice
-                : null,
-            mode,
-            photo_url: target.photo_url,
-            source: "response",
-          });
-        }
-      }
+      const { error: respErr } = await supabase.rpc("reply_to_ping", {
+        p_request: target.request_id,
+        p_org: orgId,
+        p_status: "have_it",
+        p_price: parsedPrice,
+        p_mode: mode,
+        p_eta: etaMinutes,
+        p_note: note.trim() || null,
+        p_method: method,
+        p_checked: checked,
+      });
+      if (respErr) throw new Error(respErr.message);
 
       onSubmitted();
       onClose();
@@ -201,34 +156,44 @@ export function HaveItSheet({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="have-price">PRICE (₹)</Label>
+              <Label htmlFor="have-price">BATCH TOTAL (₹)</Label>
               <Input
                 id="have-price"
                 type="number"
                 min={0}
-                placeholder="Optional"
+                step="0.01"
+                placeholder="Agree by phone"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="have-qty">QUANTITY</Label>
-              <Input
-                id="have-qty"
-                type="number"
-                min={1}
-                required
-                value={quantity}
-                onChange={(e) =>
-                  setQuantity(Math.max(1, Number(e.target.value) || 1))
-                }
-              />
+              <p className="font-mono text-xs font-bold">FULL QUANTITY</p>
+              <p className="py-2 font-bold">{target.quantity} units</p>
             </div>
           </div>
 
+          <fieldset className="space-y-2">
+            <legend className="font-mono text-xs font-bold">HANDOFF</legend>
+            <div className="flex gap-2">
+              {(["pickup", "delivery"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={method === value}
+                  onClick={() => setMethod(value)}
+                  className={cn("flex-1 border border-black px-2 py-3 text-sm font-bold",
+                    method === value && "bg-black text-white")}>
+                  {value === "pickup" ? "Buyer collects" : "We deliver"}
+                </button>
+              ))}
+            </div>
+            <p className="text-sm text-neutral-600">
+              {method === "pickup" ? "The buyer sends someone to your counter." :
+                `Deliver to ${target.requester_area} with your own transport. Include delivery in the total.`}
+            </p>
+          </fieldset>
+
           <div className="space-y-1.5">
-            <Label htmlFor="have-eta">ETA (MINUTES)</Label>
+            <Label htmlFor="have-eta">{method === "pickup" ? "READY FOR PICKUP" : "ARRIVAL AT BUYER"} (MINUTES)</Label>
             <div className="flex items-center gap-2">
               {ETA_PRESETS.map((mins) => (
                 <button
@@ -249,6 +214,8 @@ export function HaveItSheet({
                 id="have-eta"
                 type="number"
                 min={1}
+                max={10080}
+                required
                 value={etaMinutes}
                 onChange={(e) =>
                   setEtaMinutes(Math.max(1, Number(e.target.value) || 30))
@@ -262,7 +229,8 @@ export function HaveItSheet({
             <Label htmlFor="have-note">NOTE (OPTIONAL)</Label>
             <Input
               id="have-note"
-              placeholder="Ready at Hingna counter, bring sample..."
+              maxLength={300}
+              placeholder="Include full marking and any terms"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -271,12 +239,15 @@ export function HaveItSheet({
           <label className="flex cursor-pointer items-center gap-2.5 border border-black bg-neutral-50 px-3 py-2.5 font-mono text-xs font-bold uppercase tracking-wider">
             <input
               type="checkbox"
-              checked={addToStock}
-              onChange={(e) => setAddToStock(e.target.checked)}
+              required
+              checked={checked}
+              onChange={(e) => setChecked(e.target.checked)}
               className="h-4 w-4 accent-black"
             />
-            Add to my stock
+            I physically checked the marking and can supply all {target.quantity} units.
           </label>
+
+          <p className="text-xs text-neutral-600">This quote stays private. Publish surplus separately in My stock.</p>
 
           {error && (
             <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">

@@ -21,7 +21,7 @@ export function MobileBottomNav({
       <div
         className={cn(
           "grid h-14",
-          items.length === 3 ? "grid-cols-3" : "grid-cols-4"
+          items.length === 3 ? "grid-cols-3" : "grid-cols-6"
         )}
       >
         {items.map((item) => {
@@ -35,7 +35,7 @@ export function MobileBottomNav({
               key={item.href}
               href={item.href}
               className={cn(
-                "flex h-14 flex-col items-center justify-center gap-1 border-r border-black last:border-r-0 font-mono text-[10px] font-bold uppercase tracking-wider transition-colors",
+                "flex h-14 flex-col items-center justify-center gap-1 border-r border-black last:border-r-0 font-mono text-[10px] font-bold transition-colors",
                 isPrimaryAction && isActive
                   ? "bg-[#FF5B00] text-white"
                   : isActive
@@ -44,7 +44,7 @@ export function MobileBottomNav({
               )}
             >
               <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
+              <span>{isAuthenticated ? item.label.replace("My ", "").replace("Nearby stock", "Browse").replace("Need a part", "New") : item.label}</span>
             </Link>
           );
         })}

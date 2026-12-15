@@ -67,12 +67,13 @@ export function AuthGateSheet({
 
   async function checkOrgOrAdvance(userId: string) {
     const supabase = createClient();
-    const { data: org } = await supabase
+    const { data: org, error: lookupError } = await supabase
       .from("organizations")
       .select("id")
       .eq("owner_id", userId)
       .maybeSingle();
 
+    if (lookupError) throw lookupError;
     if (org?.id) {
       onReady(org.id);
     } else {

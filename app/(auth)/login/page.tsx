@@ -3,6 +3,7 @@
 import { Suspense, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { hasBackend } from "@/lib/env";
 import { createClient } from "@/lib/supabase/client";
 import { signInWithGoogle } from "@/lib/firebase/client";
 import { getErrorMessage } from "@/lib/utils";
@@ -15,7 +16,8 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next") ?? "/need-a-part";
-  const nextPath = rawNext.startsWith("/") ? rawNext : "/need-a-part";
+  const nextPath = /^\/(?![\/\\])/.test(rawNext) && !/[\r\n\t]/.test(rawNext)
+    ? rawNext : "/need-a-part";
 
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -23,6 +25,14 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  if (!hasBackend) return (
+    <main className="mx-auto max-w-md space-y-5 px-6 py-24">
+      <h1 className="text-3xl font-bold">Account access is offline</h1>
+      <p>Connect a development Supabase project to sign in, publish stock and send requests.</p>
+      <Link className="inline-block underline" href="/">Back to PartPing</Link>
+    </main>
+  );
 
   async function handleEmailAuth(e: FormEvent) {
     e.preventDefault();
@@ -72,12 +82,13 @@ function LoginForm() {
 
   async function checkOrgOrAdvance(userId: string) {
     const supabase = createClient();
-    const { data: org } = await supabase
+    const { data: org, error: lookupError } = await supabase
       .from("organizations")
       .select("id")
       .eq("owner_id", userId)
       .maybeSingle();
 
+    if (lookupError) throw lookupError;
     if (org?.id || nextPath === "/need-a-part") {
       router.replace(nextPath);
     } else {

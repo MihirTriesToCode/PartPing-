@@ -204,15 +204,11 @@ export default function IncomingPage() {
     setError(null);
     try {
       const supabase = createClient();
-      const { error: upsertErr } = await supabase.from("responses").upsert(
-        {
-          request_id: requestId,
-          org_id: orgId,
-          status: "cant_help",
-        },
-        { onConflict: "request_id,org_id" }
-      );
-      if (upsertErr) throw upsertErr;
+      const { error: replyError } = await supabase.rpc("reply_to_ping", {
+        p_request: requestId, p_org: orgId, p_status: "cant_help",
+        p_price: null, p_mode: null, p_method: null, p_eta: null, p_note: null, p_checked: false,
+      });
+      if (replyError) throw new Error(replyError.message);
       await loadIncoming(false);
     } catch (err) {
       setError(
@@ -307,7 +303,7 @@ export default function IncomingPage() {
                       >
                         {target.match_reason === "stock_match"
                           ? "STOCK MATCH"
-                          : "CATEGORY MATCH"}
+                          : "NEARBY PING"}
                       </Badge>
                       <Badge variant="muted">{target.status}</Badge>
                     </div>
@@ -381,7 +377,7 @@ export default function IncomingPage() {
                   ) : (
                     <Link href={`/requests/${target.request_id}`}>
                       <Button size="sm" variant="outline">
-                        OPEN {workOrderId} &amp; CONTACT
+                        OPEN {workOrderId} {target.status === "accepted" && target.my_response_status === "accepted" && "& CONTACT"}
                       </Button>
                     </Link>
                   )}

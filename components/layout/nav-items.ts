@@ -1,4 +1,5 @@
 import {
+  ClipboardList,
   PlusCircle,
   Inbox,
   Package,
@@ -15,6 +16,8 @@ export interface NavItem {
 }
 
 export const AUTH_NAV_ITEMS: NavItem[] = [
+  { label: "Nearby stock", href: "/nearby-stock", icon: Search },
+  { label: "My requests", href: "/requests", icon: ClipboardList },
   {
     label: "Need a part",
     href: "/need-a-part",
