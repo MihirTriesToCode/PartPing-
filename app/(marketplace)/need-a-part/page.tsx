@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const URGENCY_OPTIONS: { value: RequestUrgency; label: string; sub: string }[] = [
   { value: "critical", label: "CRITICAL", sub: "LINE DOWN" },
@@ -167,9 +167,8 @@ export default function NeedAPartPage() {
         router.push(`/requests/${created.id}`);
         router.refresh();
       } catch (err) {
-        setSubmitError(
-          err instanceof Error ? err.message : "Could not send request."
-        );
+        setGateOpen(false);
+        setSubmitError(getErrorMessage(err, "Could not send request."));
       } finally {
         setSubmitting(false);
       }
@@ -389,9 +388,7 @@ export default function NeedAPartPage() {
 
       await submitRequestForOrg(org.id);
     } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : "Could not process request."
-      );
+      setSubmitError(getErrorMessage(err, "Could not process request."));
     }
   }
 

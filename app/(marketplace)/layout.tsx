@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 import { AppShell } from "@/components/layout/app-shell";
 
 export default async function MarketplaceLayout({
@@ -25,11 +24,6 @@ export default async function MarketplaceLayout({
     } catch {
       isAuthenticated = false;
     }
-  }
-
-  if (!isAuthenticated) {
-    const firebaseSession = await getFirebaseSessionFromCookies();
-    isAuthenticated = Boolean(firebaseSession);
   }
 
   return <AppShell isAuthenticated={isAuthenticated}>{children}</AppShell>;

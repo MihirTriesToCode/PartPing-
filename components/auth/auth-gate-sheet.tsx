@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { signInWithGoogle } from "@/lib/firebase/client";
@@ -12,7 +11,7 @@ import { LocationPicker } from "@/components/onboarding/location-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const ORG_TYPES: { value: OrganizationType; label: string }[] = [
   { value: "factory", label: "Factory" },
@@ -35,7 +34,6 @@ export function AuthGateSheet({
   onClose,
   onReady,
 }: AuthGateSheetProps) {
-  const router = useRouter();
   const [step, setStep] = useState<"auth" | "onboarding">(initialStep);
 
   // Auth state
@@ -122,9 +120,7 @@ export function AuthGateSheet({
         }
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Authentication failed. Try again."
-      );
+      setError(getErrorMessage(err, "Authentication failed. Try again."));
     } finally {
       setLoading(false);
     }
@@ -135,36 +131,24 @@ export function AuthGateSheet({
     setError(null);
     setAuthMessage(null);
     try {
-      const fbUser = await signInWithGoogle();
+      const { user: fbUser, idToken } = await signInWithGoogle();
       if (!contactName && fbUser.displayName) {
         setContactName(fbUser.displayName);
       }
 
-      let supabaseUserId: string | null = null;
-      try {
-        const supabase = createClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        supabaseUserId = user?.id ?? null;
-      } catch {
-        supabaseUserId = null;
-      }
+      const supabase = createClient();
+      const { data, error: signInError } =
+        await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: idToken,
+        });
+      if (signInError) throw signInError;
 
-      if (supabaseUserId) {
-        await checkOrgOrAdvance(supabaseUserId);
-      } else {
-        router.refresh();
-        setAuthMessage(
-          `Signed in with Google as ${
-            fbUser.email ?? fbUser.displayName ?? "your Google account"
-          }.`
-        );
+      if (data.user) {
+        await checkOrgOrAdvance(data.user.id);
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Google sign-in failed. Try again."
-      );
+      setError(getErrorMessage(err, "Google sign-in failed. Try again."));
     } finally {
       setLoading(false);
     }
@@ -210,6 +194,18 @@ export function AuthGateSheet({
         return;
       }
 
+      const { data: existingOrg, error: lookupError } = await supabase
+        .from("organizations")
+        .select("id")
+        .eq("owner_id", user.id)
+        .maybeSingle();
+
+      if (lookupError) throw lookupError;
+      if (existingOrg?.id) {
+        onReady(existingOrg.id);
+        return;
+      }
+
       const pointWkt = `SRID=4326;POINT(${coords.lng} ${coords.lat})`;
 
       const { data: createdOrg, error: insertError } = await supabase
@@ -231,9 +227,7 @@ export function AuthGateSheet({
       onReady(createdOrg.id);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save organization. Please try again."
+        getErrorMessage(err, "Could not save organization. Please try again.")
       );
     } finally {
       setLoading(false);

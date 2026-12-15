@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { identifySparePartFromImage } from "@/lib/gemini/vision";
 import { createClient } from "@/lib/supabase/server";
-import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 
 // Basic in-memory IP rate limit for anonymous users: 10 requests / 15 minutes
 const ANON_WINDOW_MS = 15 * 60 * 1000;
@@ -51,11 +50,6 @@ export async function POST(request: NextRequest) {
       isAuthenticated = Boolean(user);
     } catch {
       isAuthenticated = false;
-    }
-
-    if (!isAuthenticated) {
-      const firebaseSession = await getFirebaseSessionFromCookies();
-      isAuthenticated = Boolean(firebaseSession);
     }
 
     if (!isAuthenticated) {

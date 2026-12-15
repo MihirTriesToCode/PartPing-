@@ -2,7 +2,6 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { ArrowRight, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 import { Button } from "@/components/ui/button";
 
 const TICKER_ITEMS = [
@@ -47,11 +46,6 @@ export default async function HomePage() {
     } catch {
       isAuthenticated = false;
     }
-  }
-
-  if (!isAuthenticated) {
-    const firebaseSession = await getFirebaseSessionFromCookies();
-    isAuthenticated = Boolean(firebaseSession);
   }
 
   return (
