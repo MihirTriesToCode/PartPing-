@@ -1,16 +1,29 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { ArrowUpRight, Plus, RadioTower } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 import { BearingDrawing } from "@/components/bearing-drawing";
 import { StockBrowser } from "@/components/stock-browser";
 
 export default async function HomePage() {
+  // Session presence only selects navigation. Protected operations check access separately.
   let signedIn = false;
-  try {
-    const { data } = await createClient().auth.getUser();
-    signedIn = Boolean(data.user);
-  } catch {
-    // The development catalog is available without credentials.
+  const hasSupabaseCookie = cookies()
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+
+  if (hasSupabaseCookie) {
+    try {
+      const { data } = await createClient().auth.getSession();
+      signedIn = Boolean(data.session?.user);
+    } catch {
+      // A missing Supabase configuration still allows the local catalog.
+    }
+  }
+
+  if (!signedIn) {
+    signedIn = Boolean(await getFirebaseSessionFromCookies());
   }
 
   return (

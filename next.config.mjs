@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    optimizePackageImports: ["lucide-react", "firebase", "firebase/auth"],
+  },
   images: {
     remotePatterns: [
       {

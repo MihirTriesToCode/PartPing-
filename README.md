@@ -18,6 +18,8 @@ Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in igno
 
 [Seed data](supabase/seed.sql) is optional and ownerless. To test a real exchange, sign in with two separate test accounts and complete organization setup for each. In one profile publish an item under **My stock**. In the other, open its catalog card and request a quote. Use **Incoming** in the first profile to confirm a batch and select a handoff method. Use **My requests** in the second to review, accept and confirm receipt. For delivery, agree on the precise gate and arrival time by phone.
 
+For Google sign-in, set the public Firebase configuration from [.env.example](.env.example) and provide a unique, private `FIREBASE_SESSION_SECRET` on the server. Use Supabase test accounts for the full marketplace workflow. Google sign-in currently establishes a separate Firebase session.
+
 ## Verification and boundaries
 
 Run `npm run typecheck`, `npm run lint` and `npm run build`. Run [marketplace.sql](supabase/tests/marketplace.sql) via psql on an isolated migrated test database. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the current contract, actual local checks and gaps. No production deployment or real-world trial is implied.

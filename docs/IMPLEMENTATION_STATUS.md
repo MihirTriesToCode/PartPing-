@@ -1,9 +1,10 @@
 # PartPing implementation status
 
-**2026-12-15 · Local development branch based on e3e8be0.** This is the active implementation contract. The other Markdown plans predate the GitHub checkout. Their Python structure, form URLs, assumed roles, timers, pickup-only decisions and estimates describe the original proposal. They are not implemented guarantees. See [local setup](../README.md).
+**2026-12-15 · Marketplace branch with upstream main through 9afe2cf.** This is the active implementation contract. The other Markdown plans predate the GitHub checkout. Their Python structure, form URLs, assumed roles, timers, pickup-only decisions and estimates describe the original proposal. They are not implemented guarantees. See [local setup](../README.md).
 
 ## Scope decisions
 
+- The homepage uses the same session order as the marketplace layout. It checks for Supabase cookies first, then falls back to a verified Firebase session for navigation. The catalog stays public. Offline preview redirects protected routes to login. A Firebase session alone does not provision the Supabase identity required for marketplace writes.
 - Keep the existing Next.js 14 App Router, TypeScript, Supabase Auth, PostgreSQL/PostGIS and Realtime. The project already has organization onboarding, public listings, optional image extraction, incoming targets and work orders. A parallel Django application would duplicate all of these.
 - Treat owner-published surplus and two handoff methods as current work. Buyers can make a private inquiry from one catalog card or publish a wider need. Listing fields are public, so only include information intended for publication. A private quote no longer silently publishes a listing or copies a buyer's photo.
 - Trade mode (sell or lend) and transport (pickup or delivery) are separate. A quote covers the full batch. Its optional price is the total including any delivery, distinct from a listing's indicative unit price. Pickup minutes mean time until the counter is ready. Delivery minutes mean estimated time to arrival. Both start at quote time. Confirm the final timing and exact gate by phone. There is no fleet, live tracking, payment processing or automated fit decision.
@@ -22,6 +23,7 @@ The owner of the buyer organization currently performs the review. This is a sel
 
 ## Verification performed locally
 
+- Local browser checks covered guest navigation, Supabase navigation with synthetic responses, a test Firebase session cookie, sign-out and protected redirects. These checks do not exercise a real Google account.
 - TypeScript, lint and production build passed. A browser check exercised catalog search, category filters, details and dismissal at 360 and 1350 px. Two separate browser profiles with synthetic HTTP responses exercised direct inquiry, delivery quote, review, contact display and confirmation.
 - [SQL regression checks](../supabase/tests/marketplace.sql) passed in a disposable PostgreSQL 18 instance using local stand-ins for identity, Supabase infrastructure and geographic functions. The original spatial column and index were adapted only inside that test instance. Two simultaneous authenticated database connections competing for one listed unit produced one accepted request, one open request and zero remaining units.
 - No hosted Supabase project was accessed. Real PostGIS distances, Supabase grants in the target environment, OAuth/email callbacks, live Realtime delivery, photo handling and the full original acceptance suite remain to be checked. The synthetic tests do not establish field performance.

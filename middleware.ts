@@ -1,5 +1,9 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  FIREBASE_SESSION_COOKIE,
+  verifyFirebaseSessionToken,
+} from "@/lib/firebase/session";
 
 const PROTECTED_PREFIXES = [
   "/incoming",
@@ -24,7 +28,7 @@ export async function middleware(request: NextRequest) {
   const supabaseAnonKey =
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY;
 
-  // Allow local static builds/dev when env vars are still placeholders.
+  // Keep the offline catalog public, but account pages need a configured backend.
   if (
     !supabaseUrl ||
     !supabaseAnonKey ||
@@ -33,6 +37,28 @@ export async function middleware(request: NextRequest) {
   ) {
     if (isProtectedPath(pathname)) {
       return NextResponse.redirect(new URL("/login", request.url));
+    }
+    return supabaseResponse;
+  }
+
+  const hasSupabaseCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+
+  // Fast path when no Supabase session cookie exists: avoid unnecessary
+  // Supabase client creation and auth network calls on every navigation/refresh.
+  if (!hasSupabaseCookie) {
+    if (isProtectedPath(pathname)) {
+      const firebaseSession = await verifyFirebaseSessionToken(
+        request.cookies.get(FIREBASE_SESSION_COOKIE)?.value
+      );
+      if (!firebaseSession) {
+        const loginUrl = request.nextUrl.clone();
+        loginUrl.pathname = "/login";
+        loginUrl.search = "";
+        loginUrl.searchParams.set("next", `${pathname}${search}`);
+        return NextResponse.redirect(loginUrl);
+      }
     }
     return supabaseResponse;
   }
@@ -60,7 +86,13 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && isProtectedPath(pathname)) {
+  const firebaseSession = user
+    ? null
+    : await verifyFirebaseSessionToken(
+        request.cookies.get(FIREBASE_SESSION_COOKIE)?.value
+      );
+
+  if (!user && !firebaseSession && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";

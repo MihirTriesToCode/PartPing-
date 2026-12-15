@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getCurrentFirebaseUser } from "@/lib/firebase/client";
 import type { OrganizationType } from "@/lib/supabase/types";
 import { NAGPUR_ZONES } from "@/lib/constants/nagpur-zones";
 import { normalizeIndianPhone } from "@/lib/utils/phone";
@@ -34,6 +35,14 @@ export default function OnboardingPage() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getCurrentFirebaseUser().then((fbUser) => {
+      if (fbUser?.displayName) {
+        setContactName((prev) => prev || fbUser.displayName || "");
+      }
+    });
+  }, []);
 
   function handleZoneChange(zoneId: string) {
     setIndustrialArea(zoneId);
