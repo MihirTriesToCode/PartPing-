@@ -12,10 +12,7 @@ export interface FirebaseSessionUser {
 }
 
 function getSessionSecret(): string {
-  return (
-    process.env.FIREBASE_SESSION_SECRET ||
-    `${firebaseConfig.projectId}:${firebaseConfig.appId}`
-  );
+  return process.env.FIREBASE_SESSION_SECRET || "dev-firebase-session-secret";
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -119,6 +116,12 @@ interface IdentityToolkitLookupResponse {
 export async function verifyFirebaseIdTokenWithGoogle(
   idToken: string
 ): Promise<Omit<FirebaseSessionUser, "exp">> {
+  if (!firebaseConfig.apiKey) {
+    throw new Error(
+      "Missing NEXT_PUBLIC_FIREBASE_API_KEY in environment."
+    );
+  }
+
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
       firebaseConfig.apiKey

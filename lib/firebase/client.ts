@@ -17,7 +17,13 @@ import { firebaseConfig } from "@/lib/firebase/config";
 let analyticsInitPromise: Promise<void> | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
-  return getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  if (getApps().length > 0) return getApp();
+  if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
+    throw new Error(
+      "Missing Firebase environment variables. Set NEXT_PUBLIC_FIREBASE_* in .env.local."
+    );
+  }
+  return initializeApp(firebaseConfig);
 }
 
 export function initFirebaseAnalytics(): void {
