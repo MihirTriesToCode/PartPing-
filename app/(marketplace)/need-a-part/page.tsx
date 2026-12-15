@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Camera, Loader2, Plus, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -405,11 +406,18 @@ export default function NeedAPartPage() {
             Need a part
           </h1>
         </div>
-        {previewCount !== null && (
-          <Badge variant="status">
-            {previewCount} {previewCount === 1 ? "SHOP" : "SHOPS"} NEARBY
-          </Badge>
-        )}
+        <div className="flex items-center gap-2">
+          {previewCount !== null && (
+            <Badge variant="status">
+              {previewCount} {previewCount === 1 ? "SHOP" : "SHOPS"} NEARBY
+            </Badge>
+          )}
+          <Link href="/requests">
+            <Button variant="outline" size="sm">
+              MY REQUESTS
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* Top Primary Capture CTA + Manual link */}

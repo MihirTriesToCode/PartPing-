@@ -12,7 +12,7 @@ export type ListingSource = "manual" | "response" | "csv";
 export type RequestUrgency = "critical" | "today" | "this_week";
 export type RequestStatus = "open" | "accepted" | "fulfilled" | "cancelled";
 export type MatchReason = "category" | "stock_match";
-export type ResponseStatus = "have_it" | "cant_help";
+export type ResponseStatus = "have_it" | "cant_help" | "accepted" | "declined";
 export type ResponseMode = "sell" | "lend";
 
 export type Database = {
@@ -278,6 +278,55 @@ export type Database = {
           responder_org_name: string;
           responder_contact_name: string | null;
           responder_phone: string | null;
+          responder_address: string | null;
+          responder_industrial_area: string;
+          responder_lat: number;
+          responder_lng: number;
+        }[];
+      };
+      get_request_responses: {
+        Args: { p_request_id: string };
+        Returns: {
+          id: string;
+          request_id: string;
+          org_id: string;
+          org_name: string;
+          industrial_area: string;
+          distance_km: number;
+          status: ResponseStatus;
+          price: number | null;
+          quantity: number | null;
+          mode: string | null;
+          eta_minutes: number | null;
+          note: string | null;
+          created_at: string;
+        }[];
+      };
+      accept_request_response: {
+        Args: { p_request_id: string; p_response_id: string };
+        Returns: undefined;
+      };
+      get_incoming_targets: {
+        Args: { p_org_id: string };
+        Returns: {
+          target_id: string;
+          request_id: string;
+          match_reason: string;
+          seen_at: string | null;
+          target_created_at: string;
+          title: string;
+          category: string;
+          specs: Json;
+          quantity: number;
+          urgency: string;
+          photo_url: string | null;
+          status: string;
+          request_created_at: string;
+          requester_area: string;
+          distance_km: number;
+          my_response_status: string | null;
+          my_response_price: number | null;
+          my_response_eta: number | null;
         }[];
       };
     };

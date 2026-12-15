@@ -3,13 +3,21 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { MessageCircle, Phone } from "lucide-react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  MapPin,
+  MessageCircle,
+  Phone,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import type { ResponseStatus } from "@/lib/supabase/types";
 import { formatWorkOrderId } from "@/lib/draft-request";
 import { formatTelUrl, formatWhatsAppUrl } from "@/lib/utils/phone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 interface RequestDetail {
   id: string;
@@ -27,8 +35,12 @@ interface RequestDetail {
 
 interface ResponseRow {
   id: string;
+  request_id: string;
   org_id: string;
-  status: "have_it" | "cant_help";
+  org_name: string;
+  industrial_area: string;
+  distance_km: number;
+  status: ResponseStatus;
   price: number | null;
   quantity: number | null;
   mode: string | null;
@@ -44,6 +56,29 @@ interface AcceptedContact {
   responder_org_name: string;
   responder_contact_name: string | null;
   responder_phone: string | null;
+  responder_address: string | null;
+  responder_industrial_area: string;
+  responder_lat: number;
+  responder_lng: number;
+}
+
+const STEPPER_STEPS = ["open", "accepted", "fulfilled"] as const;
+
+const BOUNDS = {
+  minLat: 20.89,
+  maxLat: 21.27,
+  minLng: 78.88,
+  maxLng: 79.12,
+};
+
+function clamp(val: number, min: number, max: number) {
+  return Math.min(Math.max(val, min), max);
+}
+
+function toPercent(lat: number, lng: number) {
+  const x = ((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * 100;
+  const y = ((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 100;
+  return { x: clamp(x, 6, 94), y: clamp(y, 10, 90) };
 }
 
 function formatElapsed(createdAt: string, nowMs: number): string {
@@ -63,11 +98,13 @@ export default function RequestDetailPage() {
 
   const [request, setRequest] = useState<RequestDetail | null>(null);
   const [responses, setResponses] = useState<ResponseRow[]>([]);
+  const [pingedCount, setPingedCount] = useState(0);
   const [contacts, setContacts] = useState<AcceptedContact | null>(null);
   const [myOrgId, setMyOrgId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [fulfilling, setFulfilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,7 +113,6 @@ export default function RequestDetailPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       const supabase = createClient();
@@ -104,13 +140,16 @@ export default function RequestDetailPage() {
       if (reqErr) throw reqErr;
       setRequest(reqData as RequestDetail);
 
-      const { data: respData } = await supabase
-        .from("responses")
-        .select(
-          "id, org_id, status, price, quantity, mode, eta_minutes, note, created_at"
-        )
-        .eq("request_id", requestId)
-        .order("created_at", { ascending: false });
+      const { count: targetCount } = await supabase
+        .from("request_targets")
+        .select("id", { count: "exact", head: true })
+        .eq("request_id", requestId);
+
+      setPingedCount(targetCount ?? 0);
+
+      const { data: respData } = await supabase.rpc("get_request_responses", {
+        p_request_id: requestId,
+      });
 
       setResponses((respData ?? []) as ResponseRow[]);
 
@@ -138,21 +177,66 @@ export default function RequestDetailPage() {
     void loadData();
   }, [loadData]);
 
+  // Realtime updates for responses, targets, and request status
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`request-track-${requestId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "responses",
+          filter: `request_id=eq.${requestId}`,
+        },
+        () => {
+          void loadData();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "request_targets",
+          filter: `request_id=eq.${requestId}`,
+        },
+        () => {
+          void loadData();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "requests",
+          filter: `id=eq.${requestId}`,
+        },
+        () => {
+          void loadData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [requestId, loadData]);
+
   async function handleAccept(responseId: string) {
     if (!request) return;
     setAcceptingId(responseId);
     setError(null);
     try {
       const supabase = createClient();
-      const { error: updateErr } = await supabase
-        .from("requests")
-        .update({
-          status: "accepted",
-          accepted_response_id: responseId,
-        })
-        .eq("id", request.id);
+      const { error: rpcErr } = await supabase.rpc("accept_request_response", {
+        p_request_id: request.id,
+        p_response_id: responseId,
+      });
 
-      if (updateErr) throw updateErr;
+      if (rpcErr) throw rpcErr;
       await loadData();
     } catch (err) {
       setError(
@@ -160,6 +244,28 @@ export default function RequestDetailPage() {
       );
     } finally {
       setAcceptingId(null);
+    }
+  }
+
+  async function handleMarkFulfilled() {
+    if (!request) return;
+    setFulfilling(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { error: updateErr } = await supabase
+        .from("requests")
+        .update({ status: "fulfilled" })
+        .eq("id", request.id);
+
+      if (updateErr) throw updateErr;
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not mark fulfilled."
+      );
+    } finally {
+      setFulfilling(false);
     }
   }
 
@@ -178,8 +284,8 @@ export default function RequestDetailPage() {
           <p className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
             {error || "WORK ORDER NOT FOUND OR ACCESS DENIED."}
           </p>
-          <Link href="/need-a-part">
-            <Button size="sm">NEW WORK ORDER</Button>
+          <Link href="/requests">
+            <Button size="sm">MY REQUESTS</Button>
           </Link>
         </CardContent>
       </Card>
@@ -188,6 +294,10 @@ export default function RequestDetailPage() {
 
   const workOrderId = formatWorkOrderId(request.id);
   const isRequester = myOrgId === request.requester_org_id;
+  const activeStepIdx = STEPPER_STEPS.indexOf(
+    request.status as (typeof STEPPER_STEPS)[number]
+  );
+
   const counterpartyName = isRequester
     ? contacts?.responder_contact_name || contacts?.responder_org_name
     : contacts?.requester_contact_name || contacts?.requester_org_name;
@@ -203,6 +313,11 @@ export default function RequestDetailPage() {
   }, regarding PartPing ${workOrderId} — "${request.title}" (Qty: ${
     request.quantity
   }).`;
+
+  const dealerPin =
+    contacts && contacts.responder_lat && contacts.responder_lng
+      ? toPercent(contacts.responder_lat, contacts.responder_lng)
+      : null;
 
   const specEntries = Object.entries(request.specs ?? {});
 
@@ -220,7 +335,30 @@ export default function RequestDetailPage() {
         </div>
       </div>
 
-      {/* Header */}
+      {/* Status Stepper (Open -> Accepted -> Fulfilled) */}
+      <div className="grid grid-cols-3 border border-black bg-white">
+        {STEPPER_STEPS.map((step, idx) => {
+          const isCurrent = request.status === step;
+          const isCompleted = activeStepIdx > idx;
+          return (
+            <div
+              key={step}
+              className={cn(
+                "border-r border-black px-3 py-2.5 font-mono text-xs font-bold uppercase tracking-widest last:border-r-0",
+                isCurrent
+                  ? "bg-[#FF5B00] text-white"
+                  : isCompleted
+                  ? "bg-black text-white"
+                  : "bg-white text-neutral-400"
+              )}
+            >
+              0{idx + 1} / {step}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Header + Live Pinged/Responded Counter */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black pb-4">
         <div>
           <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-neutral-500">
@@ -229,12 +367,29 @@ export default function RequestDetailPage() {
           <h1 className="mt-1 text-3xl font-bold tracking-tight">
             {request.title}
           </h1>
+          <p className="mt-2 font-mono text-xs font-bold uppercase tracking-wider text-black">
+            {pingedCount} {pingedCount === 1 ? "SHOP" : "SHOPS"} PINGED,{" "}
+            {responses.length} RESPONDED
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          {request.urgency === "critical" && (
-            <Badge variant="status">CRITICAL</Badge>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/requests">
+            <Button variant="outline" size="sm">
+              MY REQUESTS
+            </Button>
+          </Link>
+          {isRequester && request.status === "accepted" && (
+            <Button
+              variant="signal"
+              size="sm"
+              disabled={fulfilling}
+              onClick={handleMarkFulfilled}
+            >
+              <CheckCircle2 className="mr-1.5 h-4 w-4" />
+              {fulfilling ? "UPDATING..." : "MARK FULFILLED"}
+            </Button>
           )}
-          <Badge variant="default">{request.status}</Badge>
         </div>
       </div>
 
@@ -264,41 +419,92 @@ export default function RequestDetailPage() {
         </Card>
       )}
 
-      {/* Unlocked Contact Card */}
+      {/* Unlocked Contact + Dealer Address & Map Pin */}
       {contacts && counterpartyPhone && (
         <Card>
           <CardHeader>
             <CardTitle className="font-mono text-xs font-bold uppercase tracking-widest">
-              CONTACT UNLOCKED · {workOrderId}
+              PICKUP &amp; CONTACT UNLOCKED · {workOrderId}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="font-mono text-sm">
-              <p className="font-bold">{counterpartyOrg}</p>
-              <p className="text-neutral-600">
-                {counterpartyName} ·{" "}
-                <span className="font-bold text-black">
-                  {counterpartyPhone}
-                </span>
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <a href={formatTelUrl(counterpartyPhone)}>
-                <Button variant="signal" size="sm">
-                  <Phone className="mr-1.5 h-4 w-4" />
-                  CALL
-                </Button>
-              </a>
-              <a
-                href={formatWhatsAppUrl(counterpartyPhone, waMessage)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Button size="sm" variant="outline">
-                  <MessageCircle className="mr-1.5 h-4 w-4" />
-                  WHATSAPP
-                </Button>
-              </a>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2 font-mono text-xs">
+                <p className="text-sm font-bold">{counterpartyOrg}</p>
+                <p className="text-neutral-700">
+                  CONTACT: <span className="font-bold">{counterpartyName}</span>
+                </p>
+                <p className="text-neutral-700">
+                  PHONE:{" "}
+                  <span className="font-bold text-black">
+                    {counterpartyPhone}
+                  </span>
+                </p>
+                <p className="text-neutral-700">
+                  ADDRESS:{" "}
+                  <span className="font-bold text-black">
+                    {contacts.responder_address ||
+                      contacts.responder_industrial_area}
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <a href={formatTelUrl(counterpartyPhone)}>
+                    <Button variant="signal" size="sm">
+                      <Phone className="mr-1.5 h-4 w-4" />
+                      CALL
+                    </Button>
+                  </a>
+                  <a
+                    href={formatWhatsAppUrl(counterpartyPhone, waMessage)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Button size="sm" variant="outline">
+                      <MessageCircle className="mr-1.5 h-4 w-4" />
+                      WHATSAPP
+                    </Button>
+                  </a>
+                </div>
+              </div>
+
+              {/* Dealer Map Pin */}
+              {dealerPin && (
+                <div className="space-y-2">
+                  <div className="relative h-36 w-full overflow-hidden border border-black bg-neutral-100">
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-40"
+                      style={{
+                        backgroundImage:
+                          "linear-gradient(to right, #000 1px, transparent 1px), linear-gradient(to bottom, #000 1px, transparent 1px)",
+                        backgroundSize: "28px 28px",
+                      }}
+                    />
+                    <div
+                      style={{
+                        left: `${dealerPin.x}%`,
+                        top: `${dealerPin.y}%`,
+                      }}
+                      className="absolute -translate-x-1/2 -translate-y-full"
+                    >
+                      <div className="flex h-7 w-7 items-center justify-center border border-black bg-[#FF5B00] text-white shadow-[2px_2px_0_#000]">
+                        <MapPin className="h-4 w-4" />
+                      </div>
+                    </div>
+                    <span className="absolute bottom-1.5 left-2 border border-black bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                      {contacts.responder_industrial_area}
+                    </span>
+                  </div>
+                  <a
+                    href={`https://maps.google.com/?q=${contacts.responder_lat},${contacts.responder_lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase underline"
+                  >
+                    OPEN IN GOOGLE MAPS
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -310,41 +516,63 @@ export default function RequestDetailPage() {
         </div>
       )}
 
-      {/* Responses */}
+      {/* Live Responses */}
       <div className="space-y-3">
-        <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
-          SHOP RESPONSES ({responses.length})
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
+            LIVE SHOP RESPONSES ({responses.length})
+          </h2>
+          <Badge variant="status">REALTIME</Badge>
+        </div>
 
         {responses.length === 0 ? (
           <Card>
             <CardContent className="py-10 text-center">
               <p className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
-                NO SHOP RESPONSES YET. CONTACT DETAILS STAY HIDDEN UNTIL YOU
-                ACCEPT A QUOTE.
+                WAITING FOR RESPONSES FROM {pingedCount} PINGED SHOPS.
               </p>
             </CardContent>
           </Card>
         ) : (
           responses.map((resp) => {
-            const isAccepted = request.accepted_response_id === resp.id;
+            const isAccepted =
+              resp.status === "accepted" ||
+              request.accepted_response_id === resp.id;
+            const isDeclined = resp.status === "declined";
+
             return (
-              <Card key={resp.id}>
+              <Card
+                key={resp.id}
+                className={cn(isDeclined && "opacity-60")}
+              >
                 <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-base font-bold">
+                        {resp.org_name}
+                      </span>
+                      <span className="font-mono text-xs text-neutral-600">
+                        {resp.industrial_area} · {resp.distance_km} KM
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
                         variant={
-                          resp.status === "have_it" ? "status" : "muted"
+                          isAccepted
+                            ? "status"
+                            : resp.status === "have_it"
+                            ? "default"
+                            : "muted"
                         }
                       >
-                        {resp.status === "have_it" ? "HAVE IT" : "CAN'T HELP"}
+                        {resp.status.replace("_", " ")}
                       </Badge>
-                      {isAccepted && <Badge variant="default">ACCEPTED</Badge>}
                       {resp.mode && (
                         <Badge variant="outline">{resp.mode}</Badge>
                       )}
                     </div>
+
                     <p className="font-mono text-sm font-bold">
                       {resp.price !== null ? `₹${resp.price}` : "PRICE TBD"}
                       {resp.quantity !== null ? ` · QTY ${resp.quantity}` : ""}
