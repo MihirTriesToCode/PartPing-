@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const URGENCY_OPTIONS: { value: RequestUrgency; label: string; sub: string }[] = [
   { value: "critical", label: "CRITICAL", sub: "LINE DOWN" },
@@ -139,15 +139,14 @@ export default function NeedAPartPage() {
           },
           p_listing: null,
         });
-        if (reqError) throw new Error(reqError.message);
+        if (reqError) throw reqError;
         clearDraftRequest();
         setGateOpen(false);
         router.push(`/requests/${requestId}`);
         router.refresh();
       } catch (err) {
-        setSubmitError(
-          err instanceof Error ? err.message : "Could not send request."
-        );
+        setGateOpen(false);
+        setSubmitError(getErrorMessage(err, "Could not send request."));
       } finally {
         setSubmitting(false);
       }
@@ -322,12 +321,13 @@ export default function NeedAPartPage() {
         return;
       }
 
-      const { data: org } = await supabase
+      const { data: org, error: lookupError } = await supabase
         .from("organizations")
         .select("id")
         .eq("owner_id", user.id)
         .maybeSingle();
 
+      if (lookupError) throw lookupError;
       if (!org?.id) {
         saveDraftRequest({
           title: title.trim(),
@@ -348,9 +348,7 @@ export default function NeedAPartPage() {
 
       await submitRequestForOrg(org.id);
     } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : "Could not process request."
-      );
+      setSubmitError(getErrorMessage(err, "Could not process request."));
     }
   }
 

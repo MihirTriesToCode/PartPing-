@@ -4,11 +4,11 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import { getAnalytics, isSupported } from "firebase/analytics";
 import {
   GoogleAuthProvider,
+  browserPopupRedirectResolver,
   getAuth,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
-  updateProfile,
   type Auth,
   type User,
 } from "firebase/auth";
@@ -18,9 +18,14 @@ let analyticsInitPromise: Promise<void> | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
   if (getApps().length > 0) return getApp();
-  if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
+  if (
+    !firebaseConfig.apiKey ||
+    !firebaseConfig.authDomain ||
+    !firebaseConfig.projectId ||
+    !firebaseConfig.appId
+  ) {
     throw new Error(
-      "Missing Firebase environment variables. Set NEXT_PUBLIC_FIREBASE_* in .env.local."
+      "Missing Firebase environment variables. Set NEXT_PUBLIC_FIREBASE_* in .env.local and restart the dev server."
     );
   }
   return initializeApp(firebaseConfig);
@@ -49,15 +54,27 @@ export function getFirebaseAuth(): Auth {
   return getAuth(app);
 }
 
-export async function signInWithGoogle(): Promise<User> {
+export async function signInWithGoogle(): Promise<{
+  user: User;
+  idToken: string;
+}> {
   const auth = getFirebaseAuth();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
 
-  let user: User;
   try {
-    const credential = await signInWithPopup(auth, provider);
-    user = credential.user;
+    const result = await signInWithPopup(
+      auth,
+      provider,
+      browserPopupRedirectResolver
+    );
+    const idToken = GoogleAuthProvider.credentialFromResult(result)?.idToken;
+    if (!idToken) {
+      throw new Error(
+        "Google sign-in did not return an ID token. Please try again."
+      );
+    }
+    return { user: result.user, idToken };
   } catch (err: unknown) {
     const code =
       typeof err === "object" && err !== null && "code" in err
@@ -81,24 +98,15 @@ export async function signInWithGoogle(): Promise<User> {
         "Google sign-in is not enabled in Firebase Console → Authentication → Sign-in method."
       );
     }
+    if (code === "auth/internal-error") {
+      throw new Error(
+        "Google sign-in hit an internal Firebase error. Restart `npm run dev` if you just updated .env.local, verify Google Sign-In has a support email set in Firebase Console, and ensure browser pop-ups/third-party storage are allowed."
+      );
+    }
     throw err instanceof Error
       ? err
       : new Error("Google sign-in failed. Try again.");
   }
-
-  const idToken = await user.getIdToken();
-  const res = await fetch("/api/auth/firebase", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idToken }),
-  });
-
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || "Could not create Google login session.");
-  }
-
-  return user;
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -106,10 +114,8 @@ export async function signOutFirebase(): Promise<void> {
     const auth = getFirebaseAuth();
     await signOut(auth);
   } catch {
-    // Ignore client sign-out errors and still clear server session cookie.
+    // Ignore client sign-out errors.
   }
-
-  await fetch("/api/auth/firebase", { method: "DELETE" }).catch(() => undefined);
 }
 
 export async function getCurrentFirebaseUser(): Promise<User | null> {
@@ -129,29 +135,4 @@ export async function getCurrentFirebaseUser(): Promise<User | null> {
       }
     );
   });
-}
-
-export async function updateFirebaseUserProfile(
-  displayName: string
-): Promise<User> {
-  const user = await getCurrentFirebaseUser();
-  if (!user) {
-    throw new Error("Google session expired. Please sign in again.");
-  }
-
-  await updateProfile(user, { displayName });
-
-  const idToken = await user.getIdToken(true);
-  const res = await fetch("/api/auth/firebase", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idToken }),
-  });
-
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || "Could not refresh Google profile session.");
-  }
-
-  return user;
 }

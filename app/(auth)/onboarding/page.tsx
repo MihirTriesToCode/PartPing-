@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const ORG_TYPES: { value: OrganizationType; label: string; hint: string }[] = [
   { value: "factory", label: "Factory", hint: "Request urgent spares" },
@@ -76,29 +76,37 @@ export default function OnboardingPage() {
         return;
       }
 
-      const pointWkt = `SRID=4326;POINT(${coords.lng} ${coords.lat})`;
-
-      const { error: insertError } = await supabase
+      const { data: existingOrg, error: lookupError } = await supabase
         .from("organizations")
-        .insert({
-          owner_id: user.id,
-          name: name.trim(),
-          contact_name: contactName.trim(),
-          type,
-          phone: normalizedPhone,
-          industrial_area: industrialArea,
-          location: pointWkt,
-        });
+        .select("id")
+        .eq("owner_id", user.id)
+        .maybeSingle();
 
-      if (insertError) throw insertError;
+      if (lookupError) throw lookupError;
+
+      if (!existingOrg?.id) {
+        const pointWkt = `SRID=4326;POINT(${coords.lng} ${coords.lat})`;
+
+        const { error: insertError } = await supabase
+          .from("organizations")
+          .insert({
+            owner_id: user.id,
+            name: name.trim(),
+            contact_name: contactName.trim(),
+            type,
+            phone: normalizedPhone,
+            industrial_area: industrialArea,
+            location: pointWkt,
+          });
+
+        if (insertError) throw insertError;
+      }
 
       router.replace("/need-a-part");
       router.refresh();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save organization. Please try again."
+        getErrorMessage(err, "Could not save organization. Please try again.")
       );
     } finally {
       setLoading(false);

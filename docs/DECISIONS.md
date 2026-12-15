@@ -1,5 +1,7 @@
 # Decision and validation log
 
+**2026-12-16 · D-12 · Upstream auth and permissions.** Use one Supabase session for both email and Google sign-in. The Firebase popup supplies the Google ID token. Keep upstream migration 0008 in place and sequence the PR's transaction and availability migrations after it. Reversing the order would restore direct writes to requests, targets and quotes. See [upgrade precautions](../README.md#connect-a-development-backend) for earlier PR databases.
+
 **2026-12-15 · D-11 · GitHub integration.** Adopt the actual PartPing Next.js and Supabase repository. Retain direct public surplus discovery alongside urgent requests. Support supplier delivery and buyer pickup through negotiated quotes. This revises D-01, D-02, D-03, D-04, D-05, D-06, D-07 and D-09 for the current branch. See [implementation status](IMPLEMENTATION_STATUS.md) for which controls exist and which remain proposed.
 
 ## Original planning baseline

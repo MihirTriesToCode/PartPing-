@@ -6,6 +6,7 @@ import Link from "next/link";
 import { hasBackend } from "@/lib/env";
 import { createClient } from "@/lib/supabase/client";
 import { signInWithGoogle } from "@/lib/firebase/client";
+import { getErrorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -73,12 +74,27 @@ function LoginForm() {
         }
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Authentication failed. Try again."
-      );
+      setError(getErrorMessage(err, "Authentication failed. Try again."));
     } finally {
       setLoading(false);
     }
+  }
+
+  async function checkOrgOrAdvance(userId: string) {
+    const supabase = createClient();
+    const { data: org, error: lookupError } = await supabase
+      .from("organizations")
+      .select("id")
+      .eq("owner_id", userId)
+      .maybeSingle();
+
+    if (lookupError) throw lookupError;
+    if (org?.id || nextPath === "/need-a-part") {
+      router.replace(nextPath);
+    } else {
+      router.replace("/onboarding");
+    }
+    router.refresh();
   }
 
   async function handleGoogleSignIn() {
@@ -86,13 +102,23 @@ function LoginForm() {
     setError(null);
     setMessage(null);
     try {
-      await signInWithGoogle();
-      router.replace(nextPath);
-      router.refresh();
+      const { idToken } = await signInWithGoogle();
+      const supabase = createClient();
+      const { data, error: signInError } =
+        await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: idToken,
+        });
+      if (signInError) throw signInError;
+
+      if (data.user) {
+        await checkOrgOrAdvance(data.user.id);
+      } else {
+        router.replace(nextPath);
+        router.refresh();
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Google sign-in failed. Try again."
-      );
+      setError(getErrorMessage(err, "Google sign-in failed. Try again."));
       setLoading(false);
     }
   }

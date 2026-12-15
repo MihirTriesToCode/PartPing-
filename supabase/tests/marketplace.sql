@@ -16,7 +16,25 @@ declare
   q public.responses;
   stale timestamptz;
   broadcast uuid := gen_random_uuid();
+  protected_table text;
 begin
+  -- FR-002 / FR-004 / FR-006. Keep 0008's reads, but protect state changes in 0009.
+  foreach protected_table in array array['public.requests','public.request_targets','public.responses'] loop
+    assert has_table_privilege('authenticated',protected_table,'SELECT');
+    assert not has_table_privilege('authenticated',protected_table,'INSERT,UPDATE,DELETE');
+    assert not has_table_privilege('anon',protected_table,'INSERT,UPDATE,DELETE');
+  end loop;
+  assert has_column_privilege('authenticated','public.request_targets','seen_at','UPDATE');
+  assert not has_column_privilege('authenticated','public.request_targets','org_id','UPDATE');
+  assert has_column_privilege('authenticated','public.organizations','phone','UPDATE');
+  assert not has_column_privilege('authenticated','public.organizations','verified','INSERT,UPDATE');
+  assert not has_column_privilege('authenticated','public.organizations','owner_id','UPDATE');
+  assert has_table_privilege('anon','public.listings','SELECT');
+  assert has_table_privilege('authenticated','public.listings','INSERT');
+  assert has_function_privilege('authenticated','public.send_ping(uuid,uuid,jsonb,uuid)','EXECUTE');
+  assert not has_function_privilege('anon','public.send_ping(uuid,uuid,jsonb,uuid)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.contact_details_v7(uuid)','EXECUTE');
+
   insert into auth.users(id) values (buyer),(seller),(third);
   insert into public.organizations(id,owner_id,name,type,industrial_area,location)
     values (b,buyer,'Buyer','factory','Hingna','SRID=4326;POINT(79 21)'),
@@ -55,10 +73,6 @@ begin
   assert (select fulfillment='delivery' from public.get_request_responses(a));
   perform public.accept_request_response(a,q.id,q.created_at,true);
   assert (select quantity=0 from public.listings where id=item);
-  assert not has_table_privilege('authenticated','public.requests','UPDATE');
-  assert not has_table_privilege('authenticated','public.responses','INSERT');
-  assert not has_function_privilege('anon','public.send_ping(uuid,uuid,jsonb,uuid)','EXECUTE');
-  assert not has_function_privilege('authenticated','public.contact_details_v7(uuid)','EXECUTE');
   assert exists (select from public.get_accepted_contacts(a));
   perform set_config('request.jwt.claim.sub',third::text,true);
   assert not exists (select from public.get_accepted_contacts(a));

@@ -3,23 +3,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import {
-  getCurrentFirebaseUser,
-  signOutFirebase,
-  updateFirebaseUserProfile,
-} from "@/lib/firebase/client";
+import { signOutFirebase } from "@/lib/firebase/client";
 import { normalizeIndianPhone } from "@/lib/utils/phone";
 import { AuthGateSheet } from "@/components/auth/auth-gate-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { getErrorMessage } from "@/lib/utils";
 
 export default function ProfilePage() {
   const router = useRouter();
 
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [orgName, setOrgName] = useState("");
   const [orgType, setOrgType] = useState("");
   const [industrialArea, setIndustrialArea] = useState("");
@@ -38,54 +34,14 @@ export default function ProfilePage() {
   const loadProfile = useCallback(async () => {
     setLoading(true);
     try {
-      let supabaseUser = null;
-      try {
-        const supabase = createClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        supabaseUser = user;
-      } catch {
-        supabaseUser = null;
-      }
-
-      if (!supabaseUser) {
-        const fbUser = await getCurrentFirebaseUser();
-        if (fbUser) {
-          setFirebaseUid(fbUser.uid);
-          setUserEmail(fbUser.email ?? null);
-
-          let savedProfile: { contactName?: string; phone?: string } | null =
-            null;
-          try {
-            const raw = localStorage.getItem(
-              `partping_fb_profile_${fbUser.uid}`
-            );
-            if (raw) {
-              savedProfile = JSON.parse(raw) as {
-                contactName?: string;
-                phone?: string;
-              };
-            }
-          } catch {
-            savedProfile = null;
-          }
-
-          setContactName(
-            savedProfile?.contactName || fbUser.displayName || ""
-          );
-          setPhone(savedProfile?.phone || "");
-        } else {
-          setFirebaseUid(null);
-          setUserEmail(null);
-        }
-        return;
-      }
-
-      setFirebaseUid(null);
-      setUserEmail(supabaseUser.email ?? null);
-
       const supabase = createClient();
+      const {
+        data: { user: supabaseUser },
+      } = await supabase.auth.getUser();
+
+      setUserEmail(supabaseUser?.email ?? null);
+      if (!supabaseUser) return;
+
       const { data: org } = await supabase
         .from("organizations")
         .select("id, name, contact_name, type, phone, industrial_area, verified")
@@ -116,7 +72,7 @@ export default function ProfilePage() {
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (!orgId && !firebaseUid) return;
+    if (!orgId) return;
 
     setError(null);
     setSavedMsg(null);
@@ -136,38 +92,21 @@ export default function ProfilePage() {
 
     setSaving(true);
     try {
-      if (orgId) {
-        const supabase = createClient();
-        const { error: updateErr } = await supabase
-          .from("organizations")
-          .update({
-            contact_name: contactName.trim(),
-            phone: normalizedPhone,
-          })
-          .eq("id", orgId);
+      const supabase = createClient();
+      const { error: updateErr } = await supabase
+        .from("organizations")
+        .update({
+          contact_name: contactName.trim(),
+          phone: normalizedPhone,
+        })
+        .eq("id", orgId);
 
-        if (updateErr) throw updateErr;
-      } else if (firebaseUid) {
-        await updateFirebaseUserProfile(contactName.trim());
-        try {
-          localStorage.setItem(
-            `partping_fb_profile_${firebaseUid}`,
-            JSON.stringify({
-              contactName: contactName.trim(),
-              phone: normalizedPhone,
-            })
-          );
-        } catch {
-          // Ignore storage quota/privacy mode errors.
-        }
-      }
+      if (updateErr) throw updateErr;
 
       setPhone(normalizedPhone);
       setSavedMsg("PROFILE UPDATED.");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not update profile."
-      );
+      setError(getErrorMessage(err, "Could not update profile."));
     } finally {
       setSaving(false);
     }
@@ -278,10 +217,7 @@ export default function ProfilePage() {
               )}
 
               <div className="flex flex-wrap gap-3 bg-neutral-50 p-4">
-                <Button
-                  type="submit"
-                  disabled={saving || (!orgId && !firebaseUid)}
-                >
+                <Button type="submit" disabled={saving || !orgId}>
                   {saving ? "SAVING..." : "SAVE CHANGES"}
                 </Button>
                 <Button

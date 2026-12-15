@@ -1,9 +1,5 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  FIREBASE_SESSION_COOKIE,
-  verifyFirebaseSessionToken,
-} from "@/lib/firebase/session";
 
 const PROTECTED_PREFIXES = [
   "/incoming",
@@ -49,16 +45,11 @@ export async function middleware(request: NextRequest) {
   // Supabase client creation and auth network calls on every navigation/refresh.
   if (!hasSupabaseCookie) {
     if (isProtectedPath(pathname)) {
-      const firebaseSession = await verifyFirebaseSessionToken(
-        request.cookies.get(FIREBASE_SESSION_COOKIE)?.value
-      );
-      if (!firebaseSession) {
-        const loginUrl = request.nextUrl.clone();
-        loginUrl.pathname = "/login";
-        loginUrl.search = "";
-        loginUrl.searchParams.set("next", `${pathname}${search}`);
-        return NextResponse.redirect(loginUrl);
-      }
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.search = "";
+      loginUrl.searchParams.set("next", `${pathname}${search}`);
+      return NextResponse.redirect(loginUrl);
     }
     return supabaseResponse;
   }
@@ -86,13 +77,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const firebaseSession = user
-    ? null
-    : await verifyFirebaseSessionToken(
-        request.cookies.get(FIREBASE_SESSION_COOKIE)?.value
-      );
-
-  if (!user && !firebaseSession && isProtectedPath(pathname)) {
+  if (!user && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";

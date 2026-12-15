@@ -12,13 +12,15 @@ Use the checked-in lockfile. This branch was checked with Node 24 and npm 11.
 
 ## Connect a development backend
 
-Use an isolated Supabase project with PostGIS, Auth, Storage and Realtime. Apply [migrations](supabase/migrations/) in numerical order through 0009. An existing project at 0007 needs only 0008 and 0009. Coordinate the client and migration rollout because 0008 replaces direct table writes and the old acceptance signature. Do not apply to a shared project without a reviewed backup and rollout plan.
+Use an isolated Supabase project with PostGIS, Auth, Storage and Realtime. Apply [migrations](supabase/migrations/) in numerical order through 0010. From 0007, apply 0008 (upstream table grants), 0009 (marketplace transactions and permission restrictions) and 0010 (stock availability). Coordinate the client rollout with 0009 because it replaces direct writes and the old acceptance signature. Never rerun 0008 on its own after 0009. That would reopen direct writes.
+
+**Earlier PR databases** may already have `0008_marketplace_fulfillment` or `0009_stock_availability`. Those migrations now have different numbers. Check migration names and schema before upgrading. Use a fresh isolated database for testing or reconcile the history and permissions with the database owner. Do not replay the renamed migrations or modify a shared database without a reviewed backup and rollout plan.
 
 Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in ignored `.env.local` per [.env.example](.env.example), then restart. Configure the auth callback for the chosen local origin. Manual entry does not need a Gemini key. Keep any server secrets outside the browser. The original photo feature uses public draft storage and an external model. Use synthetic data only.
 
 [Seed data](supabase/seed.sql) is optional and ownerless. To test a real exchange, sign in with two separate test accounts and complete organization setup for each. In one profile publish an item under **My stock**. In the other, open its catalog card and request a quote. Use **Incoming** in the first profile to confirm a batch and select a handoff method. Use **My requests** in the second to review, accept and confirm receipt. For delivery, agree on the precise gate and arrival time by phone.
 
-For Google sign-in, set the public Firebase configuration from [.env.example](.env.example) and provide a unique, private `FIREBASE_SESSION_SECRET` on the server. Use Supabase test accounts for the full marketplace workflow. Google sign-in currently establishes a separate Firebase session.
+For Google sign-in, set the public Firebase configuration from [.env.example](.env.example) and configure Supabase Auth to accept the Google ID token from the Firebase popup. Protected routes require a Supabase session. Users with only the old Firebase cookie need to sign in again.
 
 ## Verification and boundaries
 

@@ -2,7 +2,6 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { ArrowUpRight, Plus, RadioTower } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 import { BearingDrawing } from "@/components/bearing-drawing";
 import { StockBrowser } from "@/components/stock-browser";
 
@@ -20,10 +19,6 @@ export default async function HomePage() {
     } catch {
       // A missing Supabase configuration still allows the local catalog.
     }
-  }
-
-  if (!signedIn) {
-    signedIn = Boolean(await getFirebaseSessionFromCookies());
   }
 
   return (
