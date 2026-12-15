@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { ArrowRight, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getFirebaseSessionFromCookies } from "@/lib/firebase/server";
 import { Button } from "@/components/ui/button";
 
 const TICKER_ITEMS = [
@@ -31,14 +33,25 @@ const STEPS = [
 
 export default async function HomePage() {
   let isAuthenticated = false;
-  try {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    isAuthenticated = Boolean(user);
-  } catch {
-    isAuthenticated = false;
+  const hasSupabaseCookie = cookies()
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+
+  if (hasSupabaseCookie) {
+    try {
+      const supabase = createClient();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      isAuthenticated = Boolean(session?.user);
+    } catch {
+      isAuthenticated = false;
+    }
+  }
+
+  if (!isAuthenticated) {
+    const firebaseSession = await getFirebaseSessionFromCookies();
+    isAuthenticated = Boolean(firebaseSession);
   }
 
   return (
