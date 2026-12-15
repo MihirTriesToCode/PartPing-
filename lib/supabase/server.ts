@@ -1,5 +1,8 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import {
+  createClient as createSupabaseClient,
+  type SupabaseClient,
+} from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { publicEnv, serverEnv } from "@/lib/env";
 import type { Database } from "@/lib/supabase/types";
@@ -7,10 +10,10 @@ import type { Database } from "@/lib/supabase/types";
 /**
  * Server-side Supabase client for Server Components, Server Actions, and Route Handlers.
  */
-export function createClient() {
+export function createClient(): SupabaseClient<Database> {
   const cookieStore = cookies();
 
-  return createServerClient<Database>(
+  return createServerClient(
     publicEnv.supabaseUrl,
     publicEnv.supabaseAnonKey,
     {
@@ -32,7 +35,7 @@ export function createClient() {
         },
       },
     }
-  );
+  ) as unknown as SupabaseClient<Database>;
 }
 
 /**

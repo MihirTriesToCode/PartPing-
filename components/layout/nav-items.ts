@@ -1,4 +1,12 @@
-import { Radio, PlusCircle, Activity, Store, type LucideIcon } from "lucide-react";
+import {
+  PlusCircle,
+  Inbox,
+  Package,
+  User,
+  Search,
+  LogIn,
+  type LucideIcon,
+} from "lucide-react";
 
 export interface NavItem {
   label: string;
@@ -6,25 +14,47 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-export const MARKETPLACE_NAV_ITEMS: NavItem[] = [
+export const AUTH_NAV_ITEMS: NavItem[] = [
   {
-    label: "Live Feed",
-    href: "/feed",
-    icon: Radio,
-  },
-  {
-    label: "Ping Part",
-    href: "/ping",
+    label: "Need a part",
+    href: "/need-a-part",
     icon: PlusCircle,
   },
   {
-    label: "Activity",
-    href: "/activity",
-    icon: Activity,
+    label: "Incoming",
+    href: "/incoming",
+    icon: Inbox,
   },
   {
-    label: "Shop",
-    href: "/shop",
-    icon: Store,
+    label: "My stock",
+    href: "/my-stock",
+    icon: Package,
+  },
+  {
+    label: "Profile",
+    href: "/profile",
+    icon: User,
   },
 ];
+
+export const GUEST_NAV_ITEMS: NavItem[] = [
+  {
+    label: "Need a part",
+    href: "/need-a-part",
+    icon: PlusCircle,
+  },
+  {
+    label: "Nearby stock",
+    href: "/nearby-stock",
+    icon: Search,
+  },
+  {
+    label: "Log in",
+    href: "/login",
+    icon: LogIn,
+  },
+];
+
+export function getNavItems(isAuthenticated: boolean): NavItem[] {
+  return isAuthenticated ? AUTH_NAV_ITEMS : GUEST_NAV_ITEMS;
+}

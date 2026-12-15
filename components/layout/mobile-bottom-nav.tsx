@@ -3,39 +3,47 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { MARKETPLACE_NAV_ITEMS } from "@/components/layout/nav-items";
+import { getNavItems } from "@/components/layout/nav-items";
 
-export function MobileBottomNav() {
+export function MobileBottomNav({
+  isAuthenticated,
+}: {
+  isAuthenticated: boolean;
+}) {
   const pathname = usePathname();
+  const items = getNavItems(isAuthenticated);
 
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-black bg-white md:hidden"
     >
-      <div className="grid h-16 grid-cols-4">
-        {MARKETPLACE_NAV_ITEMS.map((item) => {
+      <div
+        className={cn(
+          "grid h-14",
+          items.length === 3 ? "grid-cols-3" : "grid-cols-4"
+        )}
+      >
+        {items.map((item) => {
           const isActive =
             pathname === item.href || pathname.startsWith(`${item.href}/`);
           const Icon = item.icon;
+          const isPrimaryAction = item.href === "/need-a-part";
 
           return (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors",
-                isActive
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
+                "flex h-14 flex-col items-center justify-center gap-1 border-r border-black last:border-r-0 font-mono text-[10px] font-bold uppercase tracking-wider transition-colors",
+                isPrimaryAction && isActive
+                  ? "bg-[#FF5B00] text-white"
+                  : isActive
+                  ? "bg-black text-white"
+                  : "bg-white text-neutral-700 hover:bg-neutral-100 hover:text-black"
               )}
             >
-              <Icon
-                className={cn(
-                  "h-5 w-5",
-                  isActive ? "stroke-[2.5px]" : "stroke-[1.75px]"
-                )}
-              />
+              <Icon className="h-4 w-4" />
               <span>{item.label}</span>
             </Link>
           );

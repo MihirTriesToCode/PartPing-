@@ -11,14 +11,16 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
+          "Space Grotesk",
+          "Inter Tight",
           "Inter",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
-          "Roboto",
           "sans-serif",
         ],
         mono: [
+          "JetBrains Mono",
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",
@@ -57,17 +59,25 @@ const config: Config = {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
-        /* Single accent state color reserved strictly for status badges */
+        /* Single signal color (#FF5B00): urgency, live status, primary CTA */
+        signal: {
+          DEFAULT: "#FF5B00",
+          foreground: "#FFFFFF",
+        },
         status: {
-          DEFAULT: "hsl(var(--status-accent))",
-          foreground: "hsl(var(--status-accent-foreground))",
+          DEFAULT: "#FF5B00",
+          foreground: "#FFFFFF",
         },
       },
       borderRadius: {
-        xl: "0.75rem",
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        xl: "2px",
+        lg: "2px",
+        md: "2px",
+        sm: "2px",
+      },
+      boxShadow: {
+        hard: "4px 4px 0 #000000",
+        "hard-sm": "2px 2px 0 #000000",
       },
     },
   },

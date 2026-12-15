@@ -3,15 +3,15 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold tracking-wide uppercase",
+  "inline-flex items-center rounded-[2px] border border-black px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-widest",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground",
-        outline: "border border-border text-foreground",
-        muted: "bg-secondary text-muted-foreground",
-        /* Single accent state color reserved strictly for status badges */
-        status: "bg-status text-status-foreground",
+        default: "bg-black text-white",
+        outline: "bg-white text-black",
+        muted: "bg-neutral-100 text-neutral-700",
+        /* Safety orange signal badge for urgency & live status only */
+        status: "border-black bg-[#FF5B00] text-white",
       },
     },
     defaultVariants: {
