@@ -21,13 +21,66 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { cn, getErrorMessage } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 const URGENCY_OPTIONS: { value: RequestUrgency; label: string; sub: string }[] = [
   { value: "critical", label: "CRITICAL", sub: "LINE DOWN" },
   { value: "today", label: "TODAY", sub: "WITHIN HOURS" },
   { value: "this_week", label: "THIS WEEK", sub: "PLANNED" },
 ];
+
+/**
+ * Downscales an image file in the browser to max 1024px (width or height)
+ * and encodes as JPEG at quality 0.75.
+ */
+async function downscaleImageToJpeg(
+  file: File,
+  maxDim = 1024,
+  quality = 0.75
+): Promise<{ blob: Blob; base64: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode image."));
+      el.src = objectUrl;
+    });
+
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas context unavailable.");
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("JPEG encoding failed."))),
+        "image/jpeg",
+        quality
+      );
+    });
+
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        resolve(res.split(",")[1] || "");
+      };
+      reader.onerror = () => reject(new Error("Failed to read JPEG blob."));
+      reader.readAsDataURL(blob);
+    });
+
+    return { blob, base64 };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export default function NeedAPartPage() {
   const router = useRouter();
@@ -38,6 +91,7 @@ export default function NeedAPartPage() {
   const [category, setCategory] = useState<PartCategory>("Bearings");
   const [specValues, setSpecValues] = useState<Record<string, string>>({});
   const [extraSpecs, setExtraSpecs] = useState<{ key: string; value: string }[]>([]);
+  const [aiFilledFields, setAiFilledFields] = useState<Set<string>>(new Set());
   const [quantity, setQuantity] = useState(1);
   const [urgency, setUrgency] = useState<RequestUrgency>("critical");
   const [zoneId, setZoneId] = useState(NAGPUR_ZONES[0].id);
@@ -49,7 +103,9 @@ export default function NeedAPartPage() {
   const [confidence, setConfidence] = useState<number | null>(null);
 
   const [extracting, setExtracting] = useState(false);
-  const [extractError, setExtractError] = useState<string | null>(null);
+  const [extractElapsedSec, setExtractElapsedSec] = useState(0);
+  const [extractNotice, setExtractNotice] = useState<string | null>(null);
+  const [multipleItems, setMultipleItems] = useState(false);
   const [previewCount, setPreviewCount] = useState<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
@@ -59,6 +115,19 @@ export default function NeedAPartPage() {
   const [gateStep, setGateStep] = useState<"auth" | "onboarding">("auth");
 
   const fixedFields = CATEGORY_SPEC_FIELDS[category];
+
+  // Elapsed-seconds counter while READING PART...
+  useEffect(() => {
+    if (!extracting) {
+      setExtractElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setExtractElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 250);
+    return () => clearInterval(timer);
+  }, [extracting]);
 
   const specsRecord = useCallback((): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -167,8 +236,9 @@ export default function NeedAPartPage() {
         router.push(`/requests/${created.id}`);
         router.refresh();
       } catch (err) {
-        setGateOpen(false);
-        setSubmitError(getErrorMessage(err, "Could not send request."));
+        setSubmitError(
+          err instanceof Error ? err.message : "Could not send request."
+        );
       } finally {
         setSubmitting(false);
       }
@@ -251,21 +321,75 @@ export default function NeedAPartPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setExtractError(null);
+    // Clear all previous AI-filled fields, tags, confidence, warnings, and badge
+    setTitle("");
+    setSpecValues({});
+    setExtraSpecs([]);
+    setAiFilledFields(new Set());
+    setAiExtracted(null);
     setConfidence(null);
-    const localUrl = URL.createObjectURL(file);
-    setPhotoPreviewUrl(localUrl);
+    setMultipleItems(false);
+    setExtractNotice(null);
+    setPreviewCount(null);
+    setUploadedPhotoUrl(null);
     setExtracting(true);
 
+    const resetAttachmentAndForm = () => {
+      setPhotoPreviewUrl(null);
+      setUploadedPhotoUrl(null);
+      setTitle("");
+      setSpecValues({});
+      setExtraSpecs([]);
+      setAiFilledFields(new Set());
+      setAiExtracted(null);
+      setConfidence(null);
+      setMultipleItems(false);
+      setPreviewCount(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    };
+
     try {
-      // 1. Upload to Supabase Storage ('drafts' bucket)
+      // 1. Downscale to max 1024px JPEG quality 0.75
+      const { blob, base64 } = await downscaleImageToJpeg(file, 1024, 0.75);
+      setPhotoPreviewUrl(URL.createObjectURL(blob));
+
+      // 2. Call /api/extract before keeping photo attachment
+      const res = await fetch("/api/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType: "image/jpeg",
+        }),
+      });
+
+      const data = await res.json();
+      if (res.status === 422 || data.error === "not_a_part" || data.is_industrial_part === false) {
+        resetAttachmentAndForm();
+        setExtractNotice(
+          "THIS DOESN'T LOOK LIKE A SPARE PART. TRY ANOTHER PHOTO OR ENTER DETAILS MANUALLY."
+        );
+        return;
+      }
+
+      if (!res.ok) {
+        setExtractNotice(
+          res.status === 503 || res.status === 429
+            ? String(data.error || "AUTO-IDENTIFY IS UNAVAILABLE")
+            : "AUTO-IDENTIFY IS UNAVAILABLE"
+        );
+        return;
+      }
+
+      // 3. Upload valid part photo to Supabase Storage ('drafts' bucket)
       try {
         const supabase = createClient();
-        const ext = file.name.split(".").pop() || "jpg";
-        const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+        const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
         const { error: uploadErr } = await supabase.storage
           .from("drafts")
-          .upload(path, file, { upsert: false });
+          .upload(path, blob, { contentType: "image/jpeg", upsert: false });
         if (!uploadErr) {
           const { data: pub } = supabase.storage
             .from("drafts")
@@ -273,35 +397,16 @@ export default function NeedAPartPage() {
           setUploadedPhotoUrl(pub.publicUrl);
         }
       } catch {
-        // Continue with extraction even if storage bucket isn't configured yet
+        // Continue with extraction even if storage isn't configured
       }
 
-      // 2. Call /api/extract
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result || "");
-          resolve(result.split(",")[1] || "");
-        };
-        reader.onerror = () => reject(new Error("Failed to read photo."));
-        reader.readAsDataURL(file);
-      });
+      const filled = new Set<string>();
 
-      const res = await fetch("/api/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64: base64,
-          mimeType: file.type || "image/jpeg",
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Extraction failed.");
+      if (data.name && String(data.name).trim()) {
+        setTitle(String(data.name).trim());
+        filled.add("title");
       }
 
-      if (data.name) setTitle(data.name);
       const nextCat = PART_CATEGORIES.includes(data.category as PartCategory)
         ? (data.category as PartCategory)
         : "Other";
@@ -309,21 +414,24 @@ export default function NeedAPartPage() {
 
       if (data.specs && typeof data.specs === "object") {
         const nextSpecVals: Record<string, string> = {};
-        if (data.specs.brand) nextSpecVals.brand = String(data.specs.brand);
-        if (data.specs.model) nextSpecVals.model = String(data.specs.model);
-        if (data.specs.size) nextSpecVals.size = String(data.specs.size);
-        if (data.specs.material) nextSpecVals.material = String(data.specs.material);
+        for (const [k, v] of Object.entries(
+          data.specs as Record<string, unknown>
+        )) {
+          const strVal = v !== null && v !== undefined ? String(v).trim() : "";
+          if (strVal) {
+            nextSpecVals[k] = strVal;
+            filled.add(k);
+          }
+        }
         setSpecValues(nextSpecVals);
       }
 
+      setAiFilledFields(filled);
+      setMultipleItems(Boolean(data.multiple_items));
       setConfidence(typeof data.confidence === "number" ? data.confidence : 0.7);
       setAiExtracted(data);
-    } catch (err) {
-      setExtractError(
-        err instanceof Error
-          ? err.message
-          : "Could not extract part details. Fill in the spec sheet manually."
-      );
+    } catch {
+      setExtractNotice("AUTO-IDENTIFY IS UNAVAILABLE");
     } finally {
       setExtracting(false);
     }
@@ -388,7 +496,9 @@ export default function NeedAPartPage() {
 
       await submitRequestForOrg(org.id);
     } catch (err) {
-      setSubmitError(getErrorMessage(err, "Could not process request."));
+      setSubmitError(
+        err instanceof Error ? err.message : "Could not process request."
+      );
     }
   }
 
@@ -439,7 +549,7 @@ export default function NeedAPartPage() {
           {extracting ? (
             <>
               <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              EXTRACTING PART SPECS...
+              READING PART... {extractElapsedSec}S
             </>
           ) : (
             <>
@@ -475,26 +585,31 @@ export default function NeedAPartPage() {
               </p>
               {confidence !== null && (
                 <p className="font-mono text-[11px] text-neutral-600">
-                  EXTRACTION CONFIDENCE: {Math.round(confidence * 100)}%
+                  CONFIDENCE: {Math.round(confidence * 100)}%
                 </p>
               )}
             </div>
           </div>
         )}
 
-        {confidence !== null && confidence < 0.6 && (
-          <div className="flex items-start gap-2 border border-black bg-[#FF5B00]/10 p-3 font-mono text-xs">
+        {multipleItems && !extractNotice && (
+          <div className="flex items-start gap-2 border border-black bg-[#FF5B00]/10 p-3 font-mono text-xs font-bold">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5B00]" />
-            <span>
-              LOW CONFIDENCE EXTRACTION — PLEASE VERIFY PART NAME &amp; SPECS
-              BELOW BEFORE SENDING.
-            </span>
+            <span>MULTIPLE PARTS IN PHOTO. CHECK DETAILS.</span>
           </div>
         )}
 
-        {extractError && (
-          <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">
-            {extractError}
+        {confidence !== null && confidence < 0.6 && !extractNotice && (
+          <div className="flex items-start gap-2 border border-black bg-[#FF5B00]/10 p-3 font-mono text-xs font-bold">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5B00]" />
+            <span>CHECK DETAILS, LOW CONFIDENCE</span>
+          </div>
+        )}
+
+        {extractNotice && (
+          <div className="flex items-start gap-2 border border-black bg-neutral-100 p-3 font-mono text-xs font-bold uppercase">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5B00]" />
+            <span>{extractNotice}</span>
           </div>
         )}
       </div>
@@ -540,9 +655,14 @@ export default function NeedAPartPage() {
           <CardContent className="p-0">
             <div className="divide-y divide-black">
               {/* Part Name Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr]">
-                <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
-                  PART NAME *
+              <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr]">
+                <div className="flex items-center justify-between border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                  <span>PART NAME *</span>
+                  {aiFilledFields.has("title") && (
+                    <span className="border border-black bg-white px-1 py-0.5 text-[9px] font-bold">
+                      AI
+                    </span>
+                  )}
                 </div>
                 <div className="p-1.5">
                   <Input
@@ -559,10 +679,15 @@ export default function NeedAPartPage() {
               {fixedFields.map((field) => (
                 <div
                   key={field.key}
-                  className="grid grid-cols-1 sm:grid-cols-[150px_1fr]"
+                  className="grid grid-cols-1 sm:grid-cols-[170px_1fr]"
                 >
-                  <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
-                    {field.label}
+                  <div className="flex items-center justify-between border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                    <span>{field.label}</span>
+                    {aiFilledFields.has(field.key) && (
+                      <span className="border border-black bg-white px-1 py-0.5 text-[9px] font-bold">
+                        AI
+                      </span>
+                    )}
                   </div>
                   <div className="p-1.5">
                     <Input
@@ -584,7 +709,7 @@ export default function NeedAPartPage() {
               {extraSpecs.map((row, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-[150px_1fr_auto] items-center"
+                  className="grid grid-cols-[170px_1fr_auto] items-center"
                 >
                   <div className="border-r border-black bg-neutral-50 p-1.5">
                     <Input
@@ -607,7 +732,9 @@ export default function NeedAPartPage() {
                       onChange={(e) =>
                         setExtraSpecs((prev) =>
                           prev.map((item, i) =>
-                            i === idx ? { ...item, value: e.target.value } : item
+                            i === idx
+                              ? { ...item, value: e.target.value }
+                              : item
                           )
                         )
                       }

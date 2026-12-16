@@ -28,9 +28,11 @@ export const CATEGORY_SPEC_FIELDS: Record<PartCategory, SpecFieldDef[]> = {
     { key: "seal_type", label: "SEAL TYPE", placeholder: "2RS1 / 2Z" },
   ],
   Belts: [
-    { key: "profile", label: "PROFILE", placeholder: "A / B / SPB" },
-    { key: "length", label: "LENGTH", placeholder: "52 in / 1800 mm" },
-    { key: "brand", label: "BRAND", placeholder: "Fenner / Gates" },
+    { key: "profile", label: "PROFILE", placeholder: "A / B / C / SPB" },
+    { key: "length_mm", label: "LENGTH MM", placeholder: "1211" },
+    { key: "length_in", label: "LENGTH IN", placeholder: "46" },
+    { key: "brand", label: "BRAND", placeholder: "Fenner / Poly-Grip" },
+    { key: "notes", label: "PRINTED CODE", placeholder: "Raw printed code" },
   ],
   Valves: [
     { key: "type", label: "TYPE", placeholder: "5/2 Solenoid" },

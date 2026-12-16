@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { identifySparePartFromImage } from "@/lib/gemini/vision";
+import {
+  identifySparePartFromImage,
+  VisionApiError,
+} from "@/lib/gemini/vision";
 import { createClient } from "@/lib/supabase/server";
 
 // Basic in-memory IP rate limit for anonymous users: 10 requests / 15 minutes
@@ -81,21 +84,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Graceful dev fallback when GEMINI_API_KEY is still a placeholder
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey.startsWith("your-")) {
+    // Explicit opt-in demo mock only
+    if (process.env.DEMO_MOCK_VISION === "true") {
       return NextResponse.json({
-        name: "SKF 6205-2RS1 Deep Groove Ball Bearing",
+        is_industrial_part: true,
+        multiple_items: false,
+        name: "SKF Deep Groove Bearing 6205-2RS1",
         category: "Bearings",
         specs: {
           brand: "SKF",
           model: "6205-2RS1",
-          size: "25x52x15mm",
-          material: "Chrome Steel",
+          bore_mm: "25",
+          od_mm: "52",
+          seal_type: "2RS1",
         },
         keywords: ["SKF", "6205", "bearing", "25mm"],
-        confidence: 0.82,
+        confidence: 0.85,
       });
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey.startsWith("your-")) {
+      return NextResponse.json(
+        {
+          error:
+            "Photo identification isn't configured; enter details manually",
+        },
+        { status: 503 }
+      );
     }
 
     const result = await identifySparePartFromImage(
@@ -103,15 +119,22 @@ export async function POST(request: NextRequest) {
       body.mimeType
     );
 
+    if (!result.is_industrial_part) {
+      return NextResponse.json({ error: "not_a_part" }, { status: 422 });
+    }
+
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof VisionApiError) {
+      return NextResponse.json(
+        { error: err.publicMessage },
+        { status: err.status }
+      );
+    }
+
+    console.error("[/api/extract] Unexpected error:", err);
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to identify part from image.",
-      },
+      { error: "AUTO-IDENTIFY IS UNAVAILABLE" },
       { status: 500 }
     );
   }
