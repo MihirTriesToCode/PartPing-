@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application' version '9.1.1'
+}
+
+def host = providers.gradleProperty('demoHost').orElse('').get()
+def packageName = providers.gradleProperty('demoPackage').orElse('app.partping.mobile').get()
+def releaseRequested = gradle.startParameter.taskNames.any {
+    it.toLowerCase().contains('release') || it.tokenize(':').last() in ['assemble', 'build', 'bundle']
+}
+if (releaseRequested && (!(host ==~ /[a-z0-9]+[a-z0-9.-]*\.[a-z]{2,}/) ||
+        !project.hasProperty('demoPackage') || !System.getenv('PARTPING_KEYSTORE'))) {
+    throw new GradleException('Hosted builds require demoHost, demoPackage and signing configuration. See INSTALLATION.md')
+}
+
+android {
+    namespace 'app.partping.mobile'
+    compileSdk 37
+    buildToolsVersion '37.0.0'
+
+    defaultConfig {
+        applicationId packageName
+        minSdk 29
+        targetSdk 37
+        versionCode 1
+        versionName '1.0.0'
+        manifestPlaceholders = [demoHost: host, launchUrl: "https://${host}/"]
+    }
+    buildFeatures { resValues = true }
+    signingConfigs {
+        demo {
+            def keyPath = System.getenv('PARTPING_KEYSTORE')
+            if (keyPath) storeFile file(keyPath)
+            storePassword System.getenv('PARTPING_STORE_PASSWORD')
+            keyAlias System.getenv('PARTPING_KEY_ALIAS')
+            keyPassword System.getenv('PARTPING_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.local'
+            versionNameSuffix '-local'
+        }
+        release {
+            signingConfig signingConfigs.demo
+            resValue 'string', 'home', "https://${host}/"
+            def statements = groovy.json.JsonOutput.toJson([[relation:['delegate_permission/common.handle_all_urls'],target:[namespace:'web',site:"https://${host}"]]])
+            resValue 'string', 'asset_statements', statements.replace('"', '\\"')
+        }
+    }
+}
+
+dependencies {
+    debugImplementation 'androidx.browser:browser:1.10.0'
+    releaseImplementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.7.4'
+}
+
