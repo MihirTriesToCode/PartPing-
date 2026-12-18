@@ -177,3 +177,7 @@ Mihir Chourasia (UI/UX and Database)
 ## Acknowledgements
 
 Built for Junction 2027. Thanks to the organisers for a problem rooted in a real, local pain point.
+
+<img width="357" height="798" alt="Screenshot 2026-12-18 211435" src="https://github.com/user-attachments/assets/54a6117c-2739-41b1-a0ec-200cecd3164f" /><img width="1886" height="1078" alt="Screenshot 2026-12-18 211547" src="https://github.com/user-attachments/assets/c585e49d-c25c-4523-a578-f583a662a164" />
+<img width="1897" height="1078" alt="Screenshot 2026-12-18 211353" src="https://github.com/user-attachments/assets/6c4f7a28-ec6d-4702-85ed-b667d6ef3348" />
+<img width="361" height="798" alt="Screenshot 2026-12-18 211645" src="https://github.com/user-attachments/assets/979f01ba-5b4d-486a-b820-8b8137308b92" />
