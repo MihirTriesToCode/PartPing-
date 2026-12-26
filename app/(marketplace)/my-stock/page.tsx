@@ -128,7 +128,7 @@ export default function MyStockPage() {
         <CardContent className="p-0">
           <form onSubmit={handleAddListing} className="divide-y divide-black">
             <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr]">
-              <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+              <div className="border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                 PART NAME *
               </div>
               <div className="p-1.5">
@@ -143,14 +143,14 @@ export default function MyStockPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr]">
-              <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+              <div className="border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                 CATEGORY
               </div>
               <div className="p-1.5">
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="flex h-10 w-full bg-white px-3 py-2 font-mono text-xs font-bold uppercase text-black"
+                  className="flex h-10 w-full bg-card px-3 py-2 font-mono text-xs font-bold uppercase text-black"
                 >
                   {PART_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -193,7 +193,7 @@ export default function MyStockPage() {
                 <select
                   value={mode}
                   onChange={(e) => setMode(e.target.value as ListingMode)}
-                  className="h-9 rounded-[2px] border border-black bg-white px-2 font-mono text-xs font-bold uppercase"
+                  className="h-9 rounded-[2px] border border-black bg-card px-2 font-mono text-xs font-bold uppercase"
                 >
                   <option value="sell">SELL</option>
                   <option value="lend">LEND</option>
@@ -202,7 +202,7 @@ export default function MyStockPage() {
               </div>
             </div>
 
-            <div className="bg-neutral-50 p-3">
+            <div className="bg-secondary p-3">
               <Button type="submit" disabled={saving}>
                 {saving ? "SAVING..." : "ADD TO STOCK"}
               </Button>

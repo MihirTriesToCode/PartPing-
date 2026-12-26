@@ -14,6 +14,17 @@ export type RequestStatus = "open" | "accepted" | "fulfilled" | "cancelled";
 export type MatchReason = "category" | "stock_match";
 export type ResponseStatus = "have_it" | "cant_help" | "accepted" | "declined";
 export type ResponseMode = "sell" | "lend";
+export type PartCondition = "new" | "used" | "refurbished";
+export type OrderStatus =
+  | "accepted"
+  | "paid_held"
+  | "at_hub"
+  | "collected"
+  | "released"
+  | "cancelled";
+export type PaymentStatus = "pending" | "held" | "released";
+export type ReachBand = "none" | "few" | "several";
+export type SupplierBand = "few" | "several" | "many";
 
 export type Database = {
   __InternalSupabase: {
@@ -108,6 +119,7 @@ export type Database = {
       requests: {
         Row: {
           id: string;
+          public_code: string;
           requester_org_id: string;
           title: string;
           category: string;
@@ -123,6 +135,7 @@ export type Database = {
         };
         Insert: {
           id?: string;
+          public_code?: string;
           requester_org_id: string;
           title: string;
           category: string;
@@ -138,6 +151,7 @@ export type Database = {
         };
         Update: {
           id?: string;
+          public_code?: string;
           requester_org_id?: string;
           title?: string;
           category?: string;
@@ -191,6 +205,10 @@ export type Database = {
           mode: ResponseMode | null;
           eta_minutes: number | null;
           note: string | null;
+          alias_label: string | null;
+          verification: Json | null;
+          verification_photo_path: string | null;
+          condition: PartCondition | null;
           created_at: string;
         };
         Insert: {
@@ -203,6 +221,10 @@ export type Database = {
           mode?: ResponseMode | null;
           eta_minutes?: number | null;
           note?: string | null;
+          alias_label?: string | null;
+          verification?: Json | null;
+          verification_photo_path?: string | null;
+          condition?: PartCondition | null;
           created_at?: string;
         };
         Update: {
@@ -215,6 +237,106 @@ export type Database = {
           mode?: ResponseMode | null;
           eta_minutes?: number | null;
           note?: string | null;
+          alias_label?: string | null;
+          verification?: Json | null;
+          verification_photo_path?: string | null;
+          condition?: PartCondition | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      pickup_points: {
+        Row: {
+          id: string;
+          name: string;
+          area: string;
+          address: string;
+          location: unknown;
+          active: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          name: string;
+          area: string;
+          address: string;
+          location: string;
+          active?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          name?: string;
+          area?: string;
+          address?: string;
+          location?: string;
+          active?: boolean;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      orders: {
+        Row: {
+          id: string;
+          request_id: string;
+          response_id: string;
+          buyer_org_id: string;
+          supplier_org_id: string;
+          pickup_point_id: string;
+          status: OrderStatus;
+          dropoff_code: string;
+          collect_code: string;
+          payment_status: PaymentStatus;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          request_id: string;
+          response_id: string;
+          buyer_org_id: string;
+          supplier_org_id: string;
+          pickup_point_id: string;
+          status?: OrderStatus;
+          dropoff_code: string;
+          collect_code: string;
+          payment_status?: PaymentStatus;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          request_id?: string;
+          response_id?: string;
+          buyer_org_id?: string;
+          supplier_org_id?: string;
+          pickup_point_id?: string;
+          status?: OrderStatus;
+          dropoff_code?: string;
+          collect_code?: string;
+          payment_status?: PaymentStatus;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      request_events: {
+        Row: {
+          id: string;
+          request_id: string;
+          kind: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          request_id: string;
+          kind: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          request_id?: string;
+          kind?: string;
           created_at?: string;
         };
         Relationships: [];
@@ -222,112 +344,142 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
-      find_nearby_orgs: {
-        Args: { request_id: string };
-        Returns: {
-          org_id: string;
-          org_name: string;
-          org_type: string;
-          industrial_area: string;
-          verified: boolean;
-          distance_km: number;
-          match_reason: string | null;
-          matched_listing_id: string | null;
-          matched_listing_name: string | null;
-        }[];
+      current_org_id: {
+        Args: Record<PropertyKey, never>;
+        Returns: string | null;
       };
-      preview_nearby_stock: {
+      scrub_contact_info: {
+        Args: { p_text: string };
+        Returns: string;
+      };
+      create_request: {
         Args: {
-          p_lat: number;
-          p_lng: number;
-          p_category?: string | null;
-          p_title?: string | null;
+          p_title: string;
+          p_category: string;
+          p_specs?: Json;
+          p_quantity?: number;
+          p_urgency?: string;
+          p_photo_path?: string | null;
           p_radius_km?: number;
-        };
-        Returns: number;
-      };
-      search_nearby_stock: {
-        Args: {
-          p_query?: string | null;
-          p_category?: string | null;
-          p_lat?: number | null;
-          p_lng?: number | null;
+          p_ai_extracted?: Json | null;
         };
         Returns: {
-          listing_id: string;
-          listing_name: string;
-          category: string;
-          specs: Json;
-          quantity: number;
-          price: number | null;
-          mode: string;
-          org_id: string;
-          org_name: string;
-          org_type: string;
-          industrial_area: string;
-          verified: boolean;
-          distance_km: number | null;
-        }[];
-      };
-      get_accepted_contacts: {
-        Args: { p_request_id: string };
-        Returns: {
-          requester_org_name: string;
-          requester_contact_name: string | null;
-          requester_phone: string | null;
-          responder_org_name: string;
-          responder_contact_name: string | null;
-          responder_phone: string | null;
-          responder_address: string | null;
-          responder_industrial_area: string;
-          responder_lat: number;
-          responder_lng: number;
-        }[];
-      };
-      get_request_responses: {
-        Args: { p_request_id: string };
-        Returns: {
-          id: string;
           request_id: string;
-          org_id: string;
-          org_name: string;
-          industrial_area: string;
-          distance_km: number;
-          status: ResponseStatus;
-          price: number | null;
-          quantity: number | null;
-          mode: string | null;
-          eta_minutes: number | null;
-          note: string | null;
-          created_at: string;
+          public_code: string;
+          reach_band: ReachBand;
         }[];
       };
-      accept_request_response: {
-        Args: { p_request_id: string; p_response_id: string };
-        Returns: undefined;
-      };
-      get_incoming_targets: {
-        Args: { p_org_id: string };
+      get_my_incoming: {
+        Args: Record<PropertyKey, never>;
         Returns: {
           target_id: string;
           request_id: string;
+          public_code: string;
           match_reason: string;
           seen_at: string | null;
-          target_created_at: string;
           title: string;
           category: string;
           specs: Json;
           quantity: number;
           urgency: string;
-          photo_url: string | null;
           status: string;
-          request_created_at: string;
-          requester_area: string;
-          distance_km: number;
+          created_at: string;
+          distance_band: string;
           my_response_status: string | null;
-          my_response_price: number | null;
-          my_response_eta: number | null;
+          my_price: number | null;
+          my_eta_minutes: number | null;
         }[];
+      };
+      mark_target_seen: {
+        Args: { p_target_id: string };
+        Returns: undefined;
+      };
+      respond_to_request: {
+        Args: {
+          p_request_id: string;
+          p_status: string;
+          p_price?: number | null;
+          p_quantity?: number | null;
+          p_mode?: string | null;
+          p_condition?: string | null;
+          p_eta_minutes?: number | null;
+          p_note?: string | null;
+          p_add_to_stock?: boolean;
+        };
+        Returns: string;
+      };
+      get_request_offers: {
+        Args: { p_request_id: string };
+        Returns: {
+          offer_id: string;
+          alias_label: string;
+          distance_band: string;
+          price: number | null;
+          quantity: number | null;
+          mode: string | null;
+          condition: string | null;
+          eta_minutes: number | null;
+          status: ResponseStatus;
+          note: string | null;
+          verification_summary: Json | null;
+          created_at: string;
+        }[];
+      };
+      accept_offer: {
+        Args: { p_request_id: string; p_offer_id: string };
+        Returns: string;
+      };
+      get_order: {
+        Args: { p_request_id: string };
+        Returns: {
+          order_id: string;
+          request_id: string;
+          public_code: string;
+          role: "buyer" | "supplier";
+          status: OrderStatus;
+          payment_status: PaymentStatus;
+          hub_name: string;
+          hub_area: string;
+          hub_address: string;
+          dropoff_code: string | null;
+          collect_code: string | null;
+          counterpart_label: string;
+          created_at: string;
+          updated_at: string;
+        }[];
+      };
+      demo_pay: {
+        Args: { p_order_id: string };
+        Returns: undefined;
+      };
+      get_request_reach: {
+        Args: {
+          p_category: string;
+          p_lat: number;
+          p_lng: number;
+          p_radius?: number;
+          p_query?: string | null;
+        };
+        Returns: ReachBand;
+      };
+      get_market_pulse: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          category: string;
+          supplier_band: SupplierBand;
+        }[];
+      };
+      can_view_request_photo: {
+        Args: { p_request_id: string };
+        Returns: string | null;
+      };
+      attach_verification: {
+        Args: { p_response_id: string; p_path: string; p_result: Json };
+        Returns: undefined;
+      };
+      hub_advance_order: {
+        Args: { p_code: string; p_kind: "dropoff" | "collect" };
+        Returns: string;
       };
     };
     Enums: { [_ in never]: never };

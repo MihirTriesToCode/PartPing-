@@ -16,7 +16,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-black bg-white md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-black bg-card md:hidden"
     >
       <div
         className={cn(
@@ -40,7 +40,7 @@ export function MobileBottomNav({
                   ? "bg-[#FF5B00] text-white"
                   : isActive
                   ? "bg-black text-white"
-                  : "bg-white text-neutral-700 hover:bg-neutral-100 hover:text-black"
+                  : "bg-card text-neutral-700 hover:bg-secondary hover:text-black"
               )}
             >
               <Icon className="h-4 w-4" />

@@ -67,10 +67,6 @@ export const CATEGORY_SPEC_FIELDS: Record<PartCategory, SpecFieldDef[]> = {
   ],
 };
 
-export function formatWorkOrderId(uuid: string): string {
-  return `PP-${uuid.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
-}
-
 export interface DraftRequest {
   title: string;
   category: string;
@@ -95,12 +91,27 @@ export function saveDraftRequest(draft: DraftRequest): void {
   }
 }
 
+export const ALLOWED_RADII_KM = [5, 10, 25] as const;
+
+export function clampRadiusKm(value: unknown): (typeof ALLOWED_RADII_KM)[number] {
+  const num = Number(value);
+  if (num === 5 || num === 10 || num === 25) return num;
+  if (!Number.isFinite(num)) return 10;
+  if (num <= 7) return 5;
+  if (num <= 17) return 10;
+  return 25;
+}
+
 export function loadDraftRequest(): DraftRequest | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as DraftRequest;
+    const parsed = JSON.parse(raw) as DraftRequest;
+    return {
+      ...parsed,
+      radius_km: clampRadiusKm(parsed.radius_km),
+    };
   } catch {
     return null;
   }

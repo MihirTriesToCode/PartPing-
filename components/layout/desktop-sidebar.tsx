@@ -14,7 +14,7 @@ export function DesktopSidebar({
   const items = getNavItems(isAuthenticated);
 
   return (
-    <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-black bg-white">
+    <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-black bg-card">
       <div className="flex h-16 items-center justify-between border-b border-black px-6">
         <Link href="/" className="text-xl font-bold tracking-tight">
           PARTPING
@@ -37,8 +37,8 @@ export function DesktopSidebar({
               className={cn(
                 "flex items-center gap-3 px-5 py-4 font-mono text-xs font-bold uppercase tracking-wider transition-colors",
                 isActive
-                  ? "border-l-4 border-l-black bg-neutral-100 text-black"
-                  : "border-l-4 border-l-transparent text-neutral-600 hover:bg-neutral-50 hover:text-black"
+                  ? "border-l-4 border-l-black bg-secondary text-black"
+                  : "border-l-4 border-l-transparent text-neutral-600 hover:bg-muted hover:text-black"
               )}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -49,7 +49,7 @@ export function DesktopSidebar({
       </nav>
 
       <div className="p-4">
-        <div className="border border-black bg-neutral-50 p-3">
+        <div className="border border-black bg-secondary p-3">
           <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-black">
             NAGPUR BELT
           </p>

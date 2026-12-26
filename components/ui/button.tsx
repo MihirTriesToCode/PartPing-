@@ -12,11 +12,11 @@ const buttonVariants = cva(
         signal:
           "bg-[#FF5B00] text-white shadow-[4px_4px_0_#000] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0_#000] active:translate-x-[4px] active:translate-y-[4px] active:shadow-none",
         outline:
-          "bg-white text-black shadow-[4px_4px_0_#000] hover:bg-neutral-100 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0_#000] active:translate-x-[4px] active:translate-y-[4px] active:shadow-none",
+          "bg-card text-black shadow-[4px_4px_0_#000] hover:bg-secondary hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0_#000] active:translate-x-[4px] active:translate-y-[4px] active:shadow-none",
         secondary:
-          "bg-neutral-100 text-black hover:bg-neutral-200",
+          "bg-secondary text-black hover:bg-muted",
         ghost:
-          "border-transparent hover:border-black hover:bg-neutral-100",
+          "border-transparent hover:border-black hover:bg-secondary",
       },
       size: {
         default: "h-11 px-5 py-2.5",

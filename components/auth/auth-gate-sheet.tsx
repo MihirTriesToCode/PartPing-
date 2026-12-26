@@ -239,7 +239,7 @@ export function AuthGateSheet({
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-h-[92vh] overflow-y-auto rounded-[2px] border border-black bg-white p-5 shadow-[4px_4px_0_#000] md:max-w-lg md:p-6"
+        className="w-full max-h-[92vh] overflow-y-auto rounded-[2px] border border-black bg-card p-5 shadow-[4px_4px_0_#000] md:max-w-lg md:p-6"
       >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
@@ -254,7 +254,7 @@ export function AuthGateSheet({
             <p className="mt-1 text-xs text-muted-foreground">
               {step === "auth"
                 ? "Your part draft is saved. Sign in to ping nearby Nagpur shops."
-                : "Phone is hidden until you accept a shop's response."}
+                : "Used by PartPing only. Never shown to buyers or suppliers."}
             </p>
           </div>
           <button

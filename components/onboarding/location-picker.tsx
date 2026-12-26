@@ -107,7 +107,7 @@ export function LocationPicker({ lat, lng, onChange }: LocationPickerProps) {
         tabIndex={0}
         aria-label="Tap to drop shop location pin"
         onClick={handleMapClick}
-        className="relative h-56 w-full cursor-crosshair overflow-hidden rounded-[2px] border border-black bg-neutral-100 select-none"
+        className="relative h-56 w-full cursor-crosshair overflow-hidden rounded-[2px] border border-black bg-muted select-none"
       >
         {/* Subtle coordinate grid */}
         <div
@@ -132,7 +132,7 @@ export function LocationPicker({ lat, lng, onChange }: LocationPickerProps) {
                 onChange({ lat: zone.lat, lng: zone.lng });
               }}
               style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-black bg-white px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-neutral-700 transition-colors hover:bg-black hover:text-white"
+              className="absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-black bg-card px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-neutral-700 transition-colors hover:bg-black hover:text-white"
             >
               {zone.shortLabel}
             </button>

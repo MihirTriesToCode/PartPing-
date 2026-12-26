@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const URGENCY_OPTIONS: { value: RequestUrgency; label: string; sub: string }[] = [
   { value: "critical", label: "CRITICAL", sub: "LINE DOWN" },
@@ -106,7 +106,7 @@ export default function NeedAPartPage() {
   const [extractElapsedSec, setExtractElapsedSec] = useState(0);
   const [extractNotice, setExtractNotice] = useState<string | null>(null);
   const [multipleItems, setMultipleItems] = useState(false);
-  const [previewCount, setPreviewCount] = useState<number | null>(null);
+  const [reachBand, setReachBand] = useState<"none" | "few" | "several" | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -143,30 +143,39 @@ export default function NeedAPartPage() {
     return out;
   }, [category, extraSpecs, specValues]);
 
-  // Live preview count: "X shops nearby likely have this"
+  // Live reach band via /api/reach: NONE / A FEW / SEVERAL SHOPS
   useEffect(() => {
     let cancelled = false;
     const zone = NAGPUR_ZONES.find((z) => z.id === zoneId) ?? NAGPUR_ZONES[0];
 
-    async function fetchPreview() {
+    async function fetchReach() {
       try {
-        const supabase = createClient();
-        const { data, error } = await supabase.rpc("preview_nearby_stock", {
-          p_lat: zone.lat,
-          p_lng: zone.lng,
-          p_category: category,
-          p_title: title.trim() || null,
-          p_radius_km: radiusKm,
+        const params = new URLSearchParams({
+          category,
+          lat: String(zone.lat),
+          lng: String(zone.lng),
+          radius: String(radiusKm),
         });
-        if (!cancelled && !error && typeof data === "number") {
-          setPreviewCount(data);
+        if (title.trim()) params.set("query", title.trim());
+
+        const res = await fetch(`/api/reach?${params.toString()}`);
+        if (!res.ok) {
+          if (!cancelled) setReachBand(null);
+          return;
+        }
+        const data = (await res.json()) as { band?: string };
+        if (
+          !cancelled &&
+          (data.band === "none" || data.band === "few" || data.band === "several")
+        ) {
+          setReachBand(data.band);
         }
       } catch {
-        if (!cancelled) setPreviewCount(null);
+        if (!cancelled) setReachBand(null);
       }
     }
 
-    const timer = setTimeout(fetchPreview, 250);
+    const timer = setTimeout(fetchReach, 250);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -174,7 +183,7 @@ export default function NeedAPartPage() {
   }, [zoneId, category, title, radiusKm]);
 
   const submitRequestForOrg = useCallback(
-    async (orgId: string, draftOverride?: DraftRequest) => {
+    async (_orgId: string, draftOverride?: DraftRequest) => {
       setSubmitting(true);
       setSubmitError(null);
 
@@ -193,52 +202,33 @@ export default function NeedAPartPage() {
           autoSubmitPending: false,
         };
 
-        const { data: created, error: reqError } = await supabase
-          .from("requests")
-          .insert({
-            requester_org_id: orgId,
-            title: payload.title,
-            category: payload.category,
-            specs: payload.specs,
-            quantity: payload.quantity,
-            urgency: payload.urgency,
-            radius_km: payload.radius_km,
-            photo_url: payload.photo_url,
-            ai_extracted: payload.ai_extracted as never,
-            status: "open",
-          })
-          .select("id")
-          .single();
+        const { data: createdRows, error: reqError } = await supabase.rpc(
+          "create_request",
+          {
+            p_title: payload.title,
+            p_category: payload.category,
+            p_specs: payload.specs,
+            p_quantity: payload.quantity,
+            p_urgency: payload.urgency,
+            p_photo_path: payload.photo_url,
+            p_radius_km: payload.radius_km,
+            p_ai_extracted: payload.ai_extracted as never,
+          }
+        );
 
         if (reqError) throw reqError;
-
-        const { data: nearbyOrgs } = await supabase.rpc("find_nearby_orgs", {
-          request_id: created.id,
-        });
-
-        if (nearbyOrgs && nearbyOrgs.length > 0) {
-          const targets = nearbyOrgs.slice(0, 15).map((org) => ({
-            request_id: created.id,
-            org_id: org.org_id,
-            match_reason:
-              org.match_reason === "stock_match" ? "stock_match" : "category",
-          })) as {
-            request_id: string;
-            org_id: string;
-            match_reason: "category" | "stock_match";
-          }[];
-
-          await supabase.from("request_targets").insert(targets);
+        const created = Array.isArray(createdRows) ? createdRows[0] : null;
+        if (!created?.request_id) {
+          throw new Error("Could not create request.");
         }
 
         clearDraftRequest();
         setGateOpen(false);
-        router.push(`/requests/${created.id}`);
+        router.push(`/requests/${created.request_id}`);
         router.refresh();
       } catch (err) {
-        setSubmitError(
-          err instanceof Error ? err.message : "Could not send request."
-        );
+        console.error(err);
+        setSubmitError(getErrorMessage(err, "Could not send request."));
       } finally {
         setSubmitting(false);
       }
@@ -284,7 +274,9 @@ export default function NeedAPartPage() {
     if (draft.zone_id) setZoneId(draft.zone_id);
     if (draft.photo_url) {
       setUploadedPhotoUrl(draft.photo_url);
-      setPhotoPreviewUrl(draft.photo_url);
+      if (/^https?:\/\//i.test(draft.photo_url) || draft.photo_url.startsWith("blob:")) {
+        setPhotoPreviewUrl(draft.photo_url);
+      }
     }
     if (draft.ai_extracted) setAiExtracted(draft.ai_extracted);
 
@@ -330,7 +322,7 @@ export default function NeedAPartPage() {
     setConfidence(null);
     setMultipleItems(false);
     setExtractNotice(null);
-    setPreviewCount(null);
+    setReachBand(null);
     setUploadedPhotoUrl(null);
     setExtracting(true);
 
@@ -344,7 +336,7 @@ export default function NeedAPartPage() {
       setAiExtracted(null);
       setConfidence(null);
       setMultipleItems(false);
-      setPreviewCount(null);
+      setReachBand(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -383,21 +375,22 @@ export default function NeedAPartPage() {
         return;
       }
 
-      // 3. Upload valid part photo to Supabase Storage ('drafts' bucket)
+      // 3. Upload valid part photo via /api/photo/upload (metadata stripped, private bucket)
       try {
-        const supabase = createClient();
-        const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
-        const { error: uploadErr } = await supabase.storage
-          .from("drafts")
-          .upload(path, blob, { contentType: "image/jpeg", upsert: false });
-        if (!uploadErr) {
-          const { data: pub } = supabase.storage
-            .from("drafts")
-            .getPublicUrl(path);
-          setUploadedPhotoUrl(pub.publicUrl);
+        const formData = new FormData();
+        formData.append("file", blob, "part.jpg");
+        const uploadRes = await fetch("/api/photo/upload", {
+          method: "POST",
+          body: formData,
+        });
+        if (uploadRes.ok) {
+          const uploadData = (await uploadRes.json()) as { path?: string };
+          if (uploadData.path) {
+            setUploadedPhotoUrl(uploadData.path);
+          }
         }
       } catch {
-        // Continue with extraction even if storage isn't configured
+        // Continue with extraction even if upload fails
       }
 
       const filled = new Set<string>();
@@ -496,9 +489,8 @@ export default function NeedAPartPage() {
 
       await submitRequestForOrg(org.id);
     } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : "Could not process request."
-      );
+      console.error(err);
+      setSubmitError(getErrorMessage(err, "Could not process request."));
     }
   }
 
@@ -512,11 +504,18 @@ export default function NeedAPartPage() {
           <h1 className="mt-1 text-3xl font-bold tracking-tight md:text-4xl">
             Need a part
           </h1>
+          <p className="mt-1.5 inline-block border border-black bg-secondary px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
+            ANONYMOUS. SUPPLIERS NEVER SEE WHO YOU ARE.
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          {previewCount !== null && (
-            <Badge variant="status">
-              {previewCount} {previewCount === 1 ? "SHOP" : "SHOPS"} NEARBY
+          {reachBand !== null && (
+            <Badge variant={reachBand === "none" ? "muted" : "status"}>
+              {reachBand === "none"
+                ? "NONE"
+                : reachBand === "few"
+                ? "A FEW"
+                : "SEVERAL SHOPS"}
             </Badge>
           )}
           <Link href="/requests">
@@ -572,7 +571,7 @@ export default function NeedAPartPage() {
         </div>
 
         {photoPreviewUrl && (
-          <div className="flex items-center gap-4 border border-black bg-neutral-50 p-3">
+          <div className="flex items-center gap-4 border border-black bg-secondary p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={photoPreviewUrl}
@@ -607,7 +606,7 @@ export default function NeedAPartPage() {
         )}
 
         {extractNotice && (
-          <div className="flex items-start gap-2 border border-black bg-neutral-100 p-3 font-mono text-xs font-bold uppercase">
+          <div className="flex items-start gap-2 border border-black bg-muted p-3 font-mono text-xs font-bold uppercase">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5B00]" />
             <span>{extractNotice}</span>
           </div>
@@ -631,7 +630,7 @@ export default function NeedAPartPage() {
                   "rounded-[2px] border border-black px-3 py-2.5 text-left font-mono text-xs font-bold uppercase tracking-wider transition-colors",
                   category === cat
                     ? "bg-black text-white"
-                    : "bg-white text-black hover:bg-neutral-100"
+                    : "bg-card text-black hover:bg-muted"
                 )}
               >
                 {cat}
@@ -656,10 +655,10 @@ export default function NeedAPartPage() {
             <div className="divide-y divide-black">
               {/* Part Name Row */}
               <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr]">
-                <div className="flex items-center justify-between border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                <div className="flex items-center justify-between border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                   <span>PART NAME *</span>
                   {aiFilledFields.has("title") && (
-                    <span className="border border-black bg-white px-1 py-0.5 text-[9px] font-bold">
+                    <span className="border border-black bg-card px-1 py-0.5 text-[9px] font-bold">
                       AI
                     </span>
                   )}
@@ -681,10 +680,10 @@ export default function NeedAPartPage() {
                   key={field.key}
                   className="grid grid-cols-1 sm:grid-cols-[170px_1fr]"
                 >
-                  <div className="flex items-center justify-between border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                  <div className="flex items-center justify-between border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                     <span>{field.label}</span>
                     {aiFilledFields.has(field.key) && (
-                      <span className="border border-black bg-white px-1 py-0.5 text-[9px] font-bold">
+                      <span className="border border-black bg-card px-1 py-0.5 text-[9px] font-bold">
                         AI
                       </span>
                     )}
@@ -711,7 +710,7 @@ export default function NeedAPartPage() {
                   key={idx}
                   className="grid grid-cols-[170px_1fr_auto] items-center"
                 >
-                  <div className="border-r border-black bg-neutral-50 p-1.5">
+                  <div className="border-r border-black bg-secondary p-1.5">
                     <Input
                       placeholder="KEY"
                       value={row.key}
@@ -777,7 +776,7 @@ export default function NeedAPartPage() {
                   <select
                     value={zoneId}
                     onChange={(e) => setZoneId(e.target.value)}
-                    className="h-9 rounded-[2px] border border-black bg-white px-2 font-mono text-xs font-bold"
+                    className="h-9 rounded-[2px] border border-black bg-card px-2 font-mono text-xs font-bold"
                   >
                     {NAGPUR_ZONES.map((z) => (
                       <option key={z.id} value={z.id}>
@@ -786,25 +785,32 @@ export default function NeedAPartPage() {
                     ))}
                   </select>
                 </div>
-                <div className="flex items-center justify-between px-3 py-2">
+                <div className="flex items-center justify-between gap-2 px-3 py-2">
                   <span className="font-mono text-[11px] font-bold uppercase tracking-widest">
-                    RADIUS KM
+                    RADIUS
                   </span>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={radiusKm}
-                    onChange={(e) =>
-                      setRadiusKm(Math.max(1, Number(e.target.value) || 10))
-                    }
-                    className="w-20 border-black text-right"
-                  />
+                  <div className="grid grid-cols-3 border border-black">
+                    {([5, 10, 25] as const).map((km) => (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => setRadiusKm(km)}
+                        className={cn(
+                          "border-r border-black px-2 py-1.5 font-mono text-[11px] font-bold uppercase last:border-r-0 transition-colors",
+                          radiusKm === km
+                            ? "bg-black text-white"
+                            : "bg-card text-black hover:bg-muted"
+                        )}
+                      >
+                        {km} km
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="border-t border-black bg-neutral-50 px-3 py-2">
+            <div className="border-t border-black bg-secondary px-3 py-2">
               <button
                 type="button"
                 onClick={() =>
@@ -839,7 +845,7 @@ export default function NeedAPartPage() {
                       ? "bg-[#FF5B00] text-white"
                       : selected
                       ? "bg-black text-white"
-                      : "bg-white text-black hover:bg-neutral-100"
+                      : "bg-card text-black hover:bg-muted"
                   )}
                 >
                   <p className="font-mono text-xs font-bold uppercase tracking-wider">
@@ -860,7 +866,7 @@ export default function NeedAPartPage() {
         </div>
 
         {submitError && (
-          <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">
+          <div className="border border-black bg-muted p-3 font-mono text-xs font-bold">
             {submitError}
           </div>
         )}

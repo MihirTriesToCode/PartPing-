@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { formatWorkOrderId } from "@/lib/draft-request";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface MyRequestRow {
   id: string;
+  public_code: string;
   title: string;
   category: string;
   quantity: number;
@@ -32,18 +32,15 @@ export default function MyRequestsPage() {
         } = await supabase.auth.getUser();
         if (!user) return;
 
-        const { data: org } = await supabase
-          .from("organizations")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
-
-        if (!org?.id) return;
+        const { data: myOrgId } = await supabase.rpc("current_org_id");
+        if (!myOrgId) return;
 
         const { data } = await supabase
           .from("requests")
-          .select("id, title, category, quantity, urgency, status, created_at")
-          .eq("requester_org_id", org.id)
+          .select(
+            "id, public_code, title, category, quantity, urgency, status, created_at"
+          )
+          .eq("requester_org_id", myOrgId)
           .order("created_at", { ascending: false });
 
         setRequests((data ?? []) as MyRequestRow[]);
@@ -98,8 +95,7 @@ export default function MyRequestsPage() {
                 <CardHeader className="pb-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-500">
-                      {formatWorkOrderId(req.id)} · {req.category} · QTY{" "}
-                      {req.quantity}
+                      {req.public_code} · {req.category} · QTY {req.quantity}
                     </span>
                     <div className="flex items-center gap-1.5">
                       {req.urgency === "critical" && (
@@ -114,7 +110,7 @@ export default function MyRequestsPage() {
                 </CardHeader>
                 <CardContent className="py-2 font-mono text-[11px] uppercase text-neutral-500">
                   CREATED {new Date(req.created_at).toLocaleString()} → VIEW
-                  RESPONSES
+                  OFFERS
                 </CardContent>
               </Card>
             </Link>

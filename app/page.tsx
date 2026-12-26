@@ -49,7 +49,7 @@ export default async function HomePage() {
   }
 
   return (
-    <div className="min-h-screen bg-white text-black">
+    <div className="min-h-screen bg-background text-black">
       {/* Thin Top Status Ticker */}
       <div className="overflow-hidden border-b border-black bg-black py-2 text-white">
         <div className="animate-ticker font-mono text-[11px] font-bold uppercase tracking-widest">
@@ -73,7 +73,7 @@ export default async function HomePage() {
               href="/nearby-stock"
               className="font-mono text-xs font-bold uppercase tracking-wider hover:underline"
             >
-              Nearby stock
+              Coverage
             </Link>
             <Link href={isAuthenticated ? "/incoming" : "/login"}>
               <Button size="sm" variant="outline">
@@ -87,7 +87,7 @@ export default async function HomePage() {
       {/* Hero */}
       <main className="mx-auto max-w-5xl px-4 py-12 md:px-8 md:py-20">
         <div className="space-y-6">
-          <div className="inline-flex items-center gap-2 border border-black bg-neutral-50 px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-widest">
+          <div className="inline-flex items-center gap-2 border border-black bg-card px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-widest">
             <span className="h-2 w-2 bg-[#FF5B00]" />
             NAGPUR INDUSTRIAL SPARE PARTS · HINGNA · MIHAN · BUTIBORI · KALMESHWAR
           </div>
@@ -122,8 +122,8 @@ export default async function HomePage() {
         </div>
 
         {/* 3 Numbered Steps Bordered Grid */}
-        <section className="mt-16 border border-black bg-white shadow-[4px_4px_0_#000] md:mt-20">
-          <div className="border-b border-black bg-neutral-50 px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest">
+        <section className="mt-16 border border-black bg-card shadow-[4px_4px_0_#000] md:mt-20">
+          <div className="border-b border-black bg-secondary px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest">
             WORK ORDER FLOW
           </div>
           <div className="grid divide-y divide-black md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -145,6 +145,44 @@ export default async function HomePage() {
                 </p>
               </div>
             ))}
+          </div>
+        </section>
+        {/* Privacy Strip */}
+        <section className="mt-10 border border-black bg-card">
+          <div className="border-b border-black bg-black px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest text-white">
+            PRIVACY · DOUBLE-BLIND MARKETPLACE
+          </div>
+          <div className="p-6">
+            <h2 className="text-2xl font-bold tracking-tight md:text-3xl">
+              You can&apos;t see them. They can&apos;t see you.
+            </h2>
+            <div className="mt-5 grid gap-4 border-t border-black pt-5 md:grid-cols-3">
+              <div>
+                <p className="font-mono text-xs font-bold uppercase tracking-widest">
+                  01 / ALIAS LABELS
+                </p>
+                <p className="mt-1 font-mono text-xs text-neutral-700">
+                  Buyers appear as PP-0042 codes; suppliers as Supplier A / B.
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-xs font-bold uppercase tracking-widest">
+                  02 / NO STOCK LISTS
+                </p>
+                <p className="mt-1 font-mono text-xs text-neutral-700">
+                  Competitors can never browse your inventory, prices, or
+                  location.
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-xs font-bold uppercase tracking-widest">
+                  03 / NEUTRAL HUB HANDOVER
+                </p>
+                <p className="mt-1 font-mono text-xs text-neutral-700">
+                  Parts exchange at a relay hub with separate 6-digit codes.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
       </main>

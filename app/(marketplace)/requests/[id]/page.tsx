@@ -3,83 +3,73 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import {
-  CheckCircle2,
-  ExternalLink,
-  MapPin,
-  MessageCircle,
-  Phone,
-} from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { ResponseStatus } from "@/lib/supabase/types";
-import { formatWorkOrderId } from "@/lib/draft-request";
-import { formatTelUrl, formatWhatsAppUrl } from "@/lib/utils/phone";
+import type {
+  OrderStatus,
+  PaymentStatus,
+  ResponseStatus,
+} from "@/lib/supabase/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 interface RequestDetail {
   id: string;
+  public_code: string;
   title: string;
   category: string;
   specs: Record<string, unknown>;
   quantity: number;
   urgency: string;
   status: string;
-  radius_km: number;
-  accepted_response_id: string | null;
-  requester_org_id: string;
   created_at: string;
 }
 
-interface ResponseRow {
-  id: string;
-  request_id: string;
-  org_id: string;
-  org_name: string;
-  industrial_area: string;
-  distance_km: number;
-  status: ResponseStatus;
+interface OfferRow {
+  offer_id: string;
+  alias_label: string;
+  distance_band: string;
   price: number | null;
   quantity: number | null;
   mode: string | null;
+  condition: string | null;
   eta_minutes: number | null;
+  status: ResponseStatus;
   note: string | null;
+  verification_summary: {
+    match?: string;
+    condition?: string;
+    confidence?: number;
+  } | null;
   created_at: string;
 }
 
-interface AcceptedContact {
-  requester_org_name: string;
-  requester_contact_name: string | null;
-  requester_phone: string | null;
-  responder_org_name: string;
-  responder_contact_name: string | null;
-  responder_phone: string | null;
-  responder_address: string | null;
-  responder_industrial_area: string;
-  responder_lat: number;
-  responder_lng: number;
+interface OrderInfo {
+  order_id: string;
+  request_id: string;
+  public_code: string;
+  role: "buyer" | "supplier";
+  status: OrderStatus;
+  payment_status: PaymentStatus;
+  hub_name: string;
+  hub_area: string;
+  hub_address: string;
+  dropoff_code: string | null;
+  collect_code: string | null;
+  counterpart_label: string;
+  created_at: string;
+  updated_at: string;
 }
 
-const STEPPER_STEPS = ["open", "accepted", "fulfilled"] as const;
-
-const BOUNDS = {
-  minLat: 20.89,
-  maxLat: 21.27,
-  minLng: 78.88,
-  maxLng: 79.12,
-};
-
-function clamp(val: number, min: number, max: number) {
-  return Math.min(Math.max(val, min), max);
-}
-
-function toPercent(lat: number, lng: number) {
-  const x = ((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * 100;
-  const y = ((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 100;
-  return { x: clamp(x, 6, 94), y: clamp(y, 10, 90) };
-}
+const HANDOVER_STEPS: { key: OrderStatus; label: string }[] = [
+  { key: "accepted", label: "ACCEPTED" },
+  { key: "paid_held", label: "PAID (DEMO)" },
+  { key: "at_hub", label: "AT HUB" },
+  { key: "collected", label: "COLLECTED" },
+  { key: "released", label: "RELEASED" },
+];
 
 function formatElapsed(createdAt: string, nowMs: number): string {
   const diffSec = Math.max(
@@ -92,19 +82,32 @@ function formatElapsed(createdAt: string, nowMs: number): string {
   return [hrs, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+function formatVerificationBadge(
+  summary: OfferRow["verification_summary"]
+): { label: string; verified: boolean } {
+  if (!summary || summary.match !== "match") {
+    return { label: "UNVERIFIED", verified: false };
+  }
+  const cond = summary.condition ? String(summary.condition).toUpperCase() : "";
+  const pct =
+    typeof summary.confidence === "number"
+      ? `${Math.round(summary.confidence * 100)}%`
+      : "";
+  const parts = ["VERIFIED MATCH", cond, pct].filter(Boolean);
+  return { label: parts.join(" · "), verified: true };
+}
+
 export default function RequestDetailPage() {
   const params = useParams<{ id: string }>();
   const requestId = params.id;
 
   const [request, setRequest] = useState<RequestDetail | null>(null);
-  const [responses, setResponses] = useState<ResponseRow[]>([]);
-  const [pingedCount, setPingedCount] = useState(0);
-  const [contacts, setContacts] = useState<AcceptedContact | null>(null);
-  const [myOrgId, setMyOrgId] = useState<string | null>(null);
+  const [offers, setOffers] = useState<OfferRow[]>([]);
+  const [order, setOrder] = useState<OrderInfo | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
-  const [fulfilling, setFulfilling] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -116,58 +119,39 @@ export default function RequestDetailPage() {
     setError(null);
     try {
       const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
 
-      if (user) {
-        const { data: org } = await supabase
-          .from("organizations")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
-        setMyOrgId(org?.id ?? null);
-      }
-
-      const { data: reqData, error: reqErr } = await supabase
+      // Try loading own request (buyer view)
+      const { data: reqData } = await supabase
         .from("requests")
         .select(
-          "id, title, category, specs, quantity, urgency, status, radius_km, accepted_response_id, requester_org_id, created_at"
+          "id, public_code, title, category, specs, quantity, urgency, status, created_at"
         )
         .eq("id", requestId)
-        .single();
+        .maybeSingle();
 
-      if (reqErr) throw reqErr;
-      setRequest(reqData as RequestDetail);
+      if (reqData) {
+        setRequest(reqData as RequestDetail);
+        const { data: offerRows } = await supabase.rpc("get_request_offers", {
+          p_request_id: requestId,
+        });
+        setOffers((offerRows ?? []) as OfferRow[]);
+      } else {
+        setRequest(null);
+        setOffers([]);
+      }
 
-      const { count: targetCount } = await supabase
-        .from("request_targets")
-        .select("id", { count: "exact", head: true })
-        .eq("request_id", requestId);
-
-      setPingedCount(targetCount ?? 0);
-
-      const { data: respData } = await supabase.rpc("get_request_responses", {
+      // Role-aware order / handover view (buyer OR accepted supplier)
+      const { data: orderRows } = await supabase.rpc("get_order", {
         p_request_id: requestId,
       });
-
-      setResponses((respData ?? []) as ResponseRow[]);
-
-      if (reqData.status === "accepted" || reqData.status === "fulfilled") {
-        const { data: contactRows } = await supabase.rpc(
-          "get_accepted_contacts",
-          { p_request_id: requestId }
-        );
-        if (contactRows && contactRows.length > 0) {
-          setContacts(contactRows[0]);
-        }
+      if (orderRows && orderRows.length > 0) {
+        setOrder(orderRows[0] as OrderInfo);
       } else {
-        setContacts(null);
+        setOrder(null);
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load request details."
-      );
+      console.error(err);
+      setError(getErrorMessage(err, "Could not load work order."));
     } finally {
       setLoading(false);
     }
@@ -177,42 +161,18 @@ export default function RequestDetailPage() {
     void loadData();
   }, [loadData]);
 
-  // Realtime updates for responses, targets, and request status
+  // Realtime signal subscription ONLY on sanitised request_events
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel(`request-track-${requestId}`)
+      .channel(`request-events-${requestId}`)
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "INSERT",
           schema: "public",
-          table: "responses",
+          table: "request_events",
           filter: `request_id=eq.${requestId}`,
-        },
-        () => {
-          void loadData();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "request_targets",
-          filter: `request_id=eq.${requestId}`,
-        },
-        () => {
-          void loadData();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "requests",
-          filter: `id=eq.${requestId}`,
         },
         () => {
           void loadData();
@@ -225,47 +185,43 @@ export default function RequestDetailPage() {
     };
   }, [requestId, loadData]);
 
-  async function handleAccept(responseId: string) {
+  async function handleAccept(offerId: string) {
     if (!request) return;
-    setAcceptingId(responseId);
+    setAcceptingId(offerId);
     setError(null);
     try {
       const supabase = createClient();
-      const { error: rpcErr } = await supabase.rpc("accept_request_response", {
+      const { error: rpcErr } = await supabase.rpc("accept_offer", {
         p_request_id: request.id,
-        p_response_id: responseId,
+        p_offer_id: offerId,
       });
 
       if (rpcErr) throw rpcErr;
       await loadData();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not accept response."
-      );
+      console.error(err);
+      setError(getErrorMessage(err, "Could not accept offer."));
     } finally {
       setAcceptingId(null);
     }
   }
 
-  async function handleMarkFulfilled() {
-    if (!request) return;
-    setFulfilling(true);
+  async function handleDemoPay() {
+    if (!order) return;
+    setPaying(true);
     setError(null);
     try {
       const supabase = createClient();
-      const { error: updateErr } = await supabase
-        .from("requests")
-        .update({ status: "fulfilled" })
-        .eq("id", request.id);
-
-      if (updateErr) throw updateErr;
+      const { error: payErr } = await supabase.rpc("demo_pay", {
+        p_order_id: order.order_id,
+      });
+      if (payErr) throw payErr;
       await loadData();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not mark fulfilled."
-      );
+      console.error(err);
+      setError(getErrorMessage(err, "Could not simulate payment."));
     } finally {
-      setFulfilling(false);
+      setPaying(false);
     }
   }
 
@@ -277,7 +233,7 @@ export default function RequestDetailPage() {
     );
   }
 
-  if (!request) {
+  if (!request && !order) {
     return (
       <Card>
         <CardContent className="space-y-4 py-10 text-center">
@@ -292,34 +248,15 @@ export default function RequestDetailPage() {
     );
   }
 
-  const workOrderId = formatWorkOrderId(request.id);
-  const isRequester = myOrgId === request.requester_org_id;
-  const activeStepIdx = STEPPER_STEPS.indexOf(
-    request.status as (typeof STEPPER_STEPS)[number]
-  );
+  const publicCode = request?.public_code ?? order?.public_code ?? "PP-0000";
+  const isBuyer = Boolean(request) || order?.role === "buyer";
+  const specEntries = Object.entries(request?.specs ?? {});
 
-  const counterpartyName = isRequester
-    ? contacts?.responder_contact_name || contacts?.responder_org_name
-    : contacts?.requester_contact_name || contacts?.requester_org_name;
-  const counterpartyOrg = isRequester
-    ? contacts?.responder_org_name
-    : contacts?.requester_org_name;
-  const counterpartyPhone = isRequester
-    ? contacts?.responder_phone
-    : contacts?.requester_phone;
-
-  const waMessage = `Hi${
-    counterpartyName ? ` ${counterpartyName}` : ""
-  }, regarding PartPing ${workOrderId} — "${request.title}" (Qty: ${
-    request.quantity
-  }).`;
-
-  const dealerPin =
-    contacts && contacts.responder_lat && contacts.responder_lng
-      ? toPercent(contacts.responder_lat, contacts.responder_lng)
-      : null;
-
-  const specEntries = Object.entries(request.specs ?? {});
+  const currentOrderIdx = order
+    ? order.status === "collected" && order.payment_status === "released"
+      ? 4
+      : HANDOVER_STEPS.findIndex((s) => s.key === order.status)
+    : -1;
 
   return (
     <div className="space-y-6">
@@ -327,73 +264,46 @@ export default function RequestDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border border-black bg-black px-4 py-3 text-white">
         <div className="flex items-center gap-2.5 font-mono text-xs font-bold uppercase tracking-widest">
           <span className="h-2.5 w-2.5 bg-[#FF5B00]" />
-          {request.urgency === "critical" ? "LINE DOWN" : "WORK ORDER"} ·{" "}
-          {workOrderId}
+          {request?.urgency === "critical" ? "LINE DOWN" : "WORK ORDER"} ·{" "}
+          {publicCode}
         </div>
-        <div className="font-mono text-lg font-bold tracking-widest text-[#FF5B00]">
-          {formatElapsed(request.created_at, nowMs)}
-        </div>
+        {request && (
+          <div className="font-mono text-lg font-bold tracking-widest text-[#FF5B00]">
+            {formatElapsed(request.created_at, nowMs)}
+          </div>
+        )}
       </div>
 
-      {/* Status Stepper (Open -> Accepted -> Fulfilled) */}
-      <div className="grid grid-cols-3 border border-black bg-white">
-        {STEPPER_STEPS.map((step, idx) => {
-          const isCurrent = request.status === step;
-          const isCompleted = activeStepIdx > idx;
-          return (
-            <div
-              key={step}
-              className={cn(
-                "border-r border-black px-3 py-2.5 font-mono text-xs font-bold uppercase tracking-widest last:border-r-0",
-                isCurrent
-                  ? "bg-[#FF5B00] text-white"
-                  : isCompleted
-                  ? "bg-black text-white"
-                  : "bg-white text-neutral-400"
-              )}
-            >
-              0{idx + 1} / {step}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Header + Live Pinged/Responded Counter */}
+      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black pb-4">
         <div>
           <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-neutral-500">
-            {workOrderId} · {request.category} · QTY {request.quantity}
+            {publicCode}
+            {request
+              ? ` · ${request.category} · QTY ${request.quantity}`
+              : ` · ${order?.counterpart_label}`}
           </p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight">
-            {request.title}
+            {request?.title ?? `Order ${publicCode}`}
           </h1>
-          <p className="mt-2 font-mono text-xs font-bold uppercase tracking-wider text-black">
-            {pingedCount} {pingedCount === 1 ? "SHOP" : "SHOPS"} PINGED,{" "}
-            {responses.length} RESPONDED
+          <p className="mt-1 inline-block border border-black bg-secondary px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
+            DOUBLE-BLIND · IDENTITIES HIDDEN
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/requests">
+          <Badge variant={order ? "status" : "default"}>
+            {order?.status ?? request?.status}
+          </Badge>
+          <Link href={isBuyer ? "/requests" : "/incoming"}>
             <Button variant="outline" size="sm">
-              MY REQUESTS
+              {isBuyer ? "MY REQUESTS" : "INCOMING"}
             </Button>
           </Link>
-          {isRequester && request.status === "accepted" && (
-            <Button
-              variant="signal"
-              size="sm"
-              disabled={fulfilling}
-              onClick={handleMarkFulfilled}
-            >
-              <CheckCircle2 className="mr-1.5 h-4 w-4" />
-              {fulfilling ? "UPDATING..." : "MARK FULFILLED"}
-            </Button>
-          )}
         </div>
       </div>
 
-      {/* Spec Sheet Table */}
+      {/* Spec Sheet Table (Buyer view) */}
       {specEntries.length > 0 && (
         <Card>
           <CardHeader>
@@ -408,7 +318,7 @@ export default function RequestDetailPage() {
                   key={k}
                   className="grid grid-cols-[150px_1fr] items-center"
                 >
-                  <div className="border-r border-black bg-neutral-50 px-3 py-2 font-bold uppercase tracking-wider">
+                  <div className="border-r border-black bg-secondary px-3 py-2 font-bold uppercase tracking-wider">
                     {k}
                   </div>
                   <div className="px-3 py-2">{String(v)}</div>
@@ -419,192 +329,195 @@ export default function RequestDetailPage() {
         </Card>
       )}
 
-      {/* Unlocked Contact + Dealer Address & Map Pin */}
-      {contacts && counterpartyPhone && (
+      {/* Neutral Hub Handover Panel (replaces old contacts/phone/WhatsApp/map) */}
+      {order && (
         <Card>
           <CardHeader>
-            <CardTitle className="font-mono text-xs font-bold uppercase tracking-widest">
-              PICKUP &amp; CONTACT UNLOCKED · {workOrderId}
-            </CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="font-mono text-xs font-bold uppercase tracking-widest">
+                NEUTRAL HUB HANDOVER · {order.counterpart_label.toUpperCase()}
+              </CardTitle>
+              <Badge variant="outline">
+                PAYMENT: {order.payment_status.toUpperCase()} (SIMULATED)
+              </Badge>
+            </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2 font-mono text-xs">
-                <p className="text-sm font-bold">{counterpartyOrg}</p>
-                <p className="text-neutral-700">
-                  CONTACT: <span className="font-bold">{counterpartyName}</span>
-                </p>
-                <p className="text-neutral-700">
-                  PHONE:{" "}
-                  <span className="font-bold text-black">
-                    {counterpartyPhone}
-                  </span>
-                </p>
-                <p className="text-neutral-700">
-                  ADDRESS:{" "}
-                  <span className="font-bold text-black">
-                    {contacts.responder_address ||
-                      contacts.responder_industrial_area}
-                  </span>
-                </p>
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <a href={formatTelUrl(counterpartyPhone)}>
-                    <Button variant="signal" size="sm">
-                      <Phone className="mr-1.5 h-4 w-4" />
-                      CALL
-                    </Button>
-                  </a>
-                  <a
-                    href={formatWhatsAppUrl(counterpartyPhone, waMessage)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+          <CardContent className="space-y-5">
+            {/* Status Timeline */}
+            <div className="grid grid-cols-2 border border-black sm:grid-cols-5">
+              {HANDOVER_STEPS.map((step, idx) => {
+                const isActive = idx === currentOrderIdx;
+                const isDone = idx < currentOrderIdx;
+                return (
+                  <div
+                    key={step.key}
+                    className={cn(
+                      "border-b border-r border-black px-2 py-2 text-center font-mono text-[10px] font-bold uppercase tracking-wider last:border-r-0 sm:border-b-0",
+                      isActive
+                        ? "bg-[#FF5B00] text-white"
+                        : isDone
+                        ? "bg-black text-white"
+                        : "bg-card text-neutral-400"
+                    )}
                   >
-                    <Button size="sm" variant="outline">
-                      <MessageCircle className="mr-1.5 h-4 w-4" />
-                      WHATSAPP
-                    </Button>
-                  </a>
-                </div>
+                    {step.label}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2 border border-black bg-secondary p-4 font-mono text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">
+                  RELAY HUB LOCATION
+                </p>
+                <p className="text-sm font-bold text-black">{order.hub_name}</p>
+                <p className="text-neutral-700">{order.hub_address}</p>
               </div>
 
-              {/* Dealer Map Pin */}
-              {dealerPin && (
-                <div className="space-y-2">
-                  <div className="relative h-36 w-full overflow-hidden border border-black bg-neutral-100">
-                    <div
-                      className="pointer-events-none absolute inset-0 opacity-40"
-                      style={{
-                        backgroundImage:
-                          "linear-gradient(to right, #000 1px, transparent 1px), linear-gradient(to bottom, #000 1px, transparent 1px)",
-                        backgroundSize: "28px 28px",
-                      }}
-                    />
-                    <div
-                      style={{
-                        left: `${dealerPin.x}%`,
-                        top: `${dealerPin.y}%`,
-                      }}
-                      className="absolute -translate-x-1/2 -translate-y-full"
-                    >
-                      <div className="flex h-7 w-7 items-center justify-center border border-black bg-[#FF5B00] text-white shadow-[2px_2px_0_#000]">
-                        <MapPin className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <span className="absolute bottom-1.5 left-2 border border-black bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase">
-                      {contacts.responder_industrial_area}
-                    </span>
-                  </div>
-                  <a
-                    href={`https://maps.google.com/?q=${contacts.responder_lat},${contacts.responder_lng}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase underline"
-                  >
-                    OPEN IN GOOGLE MAPS
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              )}
+              <div className="space-y-2 border border-black bg-card p-4 text-center font-mono">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">
+                  {order.role === "buyer"
+                    ? "YOUR COLLECTION CODE"
+                    : "YOUR DROP-OFF CODE"}
+                </p>
+                <p className="text-4xl font-bold tracking-[0.2em] text-black">
+                  {order.role === "buyer"
+                    ? order.collect_code ?? "------"
+                    : order.dropoff_code ?? "------"}
+                </p>
+                <p className="text-[10px] uppercase text-neutral-500">
+                  SHOW THIS CODE AT THE HUB DESK
+                </p>
+              </div>
             </div>
+
+            {order.role === "buyer" && order.payment_status === "pending" && (
+              <div className="space-y-2 border-t border-black pt-4">
+                <Button
+                  variant="signal"
+                  size="lg"
+                  className="w-full sm:w-auto"
+                  disabled={paying}
+                  onClick={handleDemoPay}
+                >
+                  {paying ? "PROCESSING..." : "PAY (DEMO)"}
+                </Button>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+                  Simulated escrow hold — no real money is charged.
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
 
       {error && (
-        <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">
+        <div className="border border-black bg-muted p-3 font-mono text-xs font-bold">
           {error}
         </div>
       )}
 
-      {/* Live Responses */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
-            LIVE SHOP RESPONSES ({responses.length})
-          </h2>
-          <Badge variant="status">REALTIME</Badge>
-        </div>
+      {/* Buyer Offers List */}
+      {isBuyer && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
+              ANONYMOUS OFFERS ({offers.length})
+            </h2>
+            <Badge variant="status">LIVE</Badge>
+          </div>
 
-        {responses.length === 0 ? (
-          <Card>
-            <CardContent className="py-10 text-center">
-              <p className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
-                WAITING FOR RESPONSES FROM {pingedCount} PINGED SHOPS.
-              </p>
-            </CardContent>
-          </Card>
-        ) : (
-          responses.map((resp) => {
-            const isAccepted =
-              resp.status === "accepted" ||
-              request.accepted_response_id === resp.id;
-            const isDeclined = resp.status === "declined";
+          {offers.length === 0 ? (
+            <Card>
+              <CardContent className="py-10 text-center">
+                <p className="font-mono text-xs font-bold uppercase tracking-widest text-neutral-600">
+                  WAITING FOR SUPPLIER OFFERS.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            offers.map((offer) => {
+              const isAccepted = offer.status === "accepted";
+              const isDeclined = offer.status === "declined";
+              const badge = formatVerificationBadge(offer.verification_summary);
 
-            return (
-              <Card
-                key={resp.id}
-                className={cn(isDeclined && "opacity-60")}
-              >
-                <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-bold">
-                        {resp.org_name}
-                      </span>
-                      <span className="font-mono text-xs text-neutral-600">
-                        {resp.industrial_area} · {resp.distance_km} KM
-                      </span>
-                    </div>
+              return (
+                <Card
+                  key={offer.offer_id}
+                  className={cn(isDeclined && "opacity-60")}
+                >
+                  <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-bold">
+                          {offer.alias_label}
+                        </span>
+                        <span className="font-mono text-xs text-neutral-600">
+                          {offer.distance_band}
+                        </span>
+                      </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge
-                        variant={
-                          isAccepted
-                            ? "status"
-                            : resp.status === "have_it"
-                            ? "default"
-                            : "muted"
-                        }
-                      >
-                        {resp.status.replace("_", " ")}
-                      </Badge>
-                      {resp.mode && (
-                        <Badge variant="outline">{resp.mode}</Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          variant={
+                            isAccepted
+                              ? "status"
+                              : offer.status === "have_it"
+                              ? "default"
+                              : "muted"
+                          }
+                        >
+                          {offer.status.replace("_", " ")}
+                        </Badge>
+                        {offer.mode && (
+                          <Badge variant="outline">{offer.mode}</Badge>
+                        )}
+                        {offer.condition && (
+                          <Badge variant="outline">{offer.condition}</Badge>
+                        )}
+                        <Badge variant={badge.verified ? "status" : "muted"}>
+                          <ShieldCheck className="mr-1 h-3 w-3" />
+                          {badge.label}
+                        </Badge>
+                      </div>
+
+                      <p className="font-mono text-sm font-bold">
+                        {offer.price !== null ? `₹${offer.price}` : "PRICE TBD"}
+                        {offer.quantity !== null
+                          ? ` · QTY ${offer.quantity}`
+                          : ""}
+                        {offer.eta_minutes !== null
+                          ? ` · ETA ${offer.eta_minutes} MIN`
+                          : ""}
+                      </p>
+                      {offer.note && (
+                        <p className="font-mono text-xs text-neutral-600">
+                          {offer.note}
+                        </p>
                       )}
                     </div>
 
-                    <p className="font-mono text-sm font-bold">
-                      {resp.price !== null ? `₹${resp.price}` : "PRICE TBD"}
-                      {resp.quantity !== null ? ` · QTY ${resp.quantity}` : ""}
-                      {resp.eta_minutes !== null
-                        ? ` · ETA ${resp.eta_minutes} MIN`
-                        : ""}
-                    </p>
-                    {resp.note && (
-                      <p className="font-mono text-xs text-neutral-600">
-                        {resp.note}
-                      </p>
-                    )}
-                  </div>
-
-                  {isRequester &&
-                    request.status === "open" &&
-                    resp.status === "have_it" && (
-                      <Button
-                        variant="signal"
-                        size="sm"
-                        disabled={acceptingId === resp.id}
-                        onClick={() => handleAccept(resp.id)}
-                      >
-                        {acceptingId === resp.id ? "ACCEPTING..." : "ACCEPT"}
-                      </Button>
-                    )}
-                </CardContent>
-              </Card>
-            );
-          })
-        )}
-      </div>
+                    {request?.status === "open" &&
+                      offer.status === "have_it" && (
+                        <Button
+                          variant="signal"
+                          size="sm"
+                          disabled={acceptingId === offer.offer_id}
+                          onClick={() => handleAccept(offer.offer_id)}
+                        >
+                          {acceptingId === offer.offer_id
+                            ? "ACCEPTING..."
+                            : "ACCEPT"}
+                        </Button>
+                      )}
+                  </CardContent>
+                </Card>
+              );
+            })
+          )}
+        </div>
+      )}
     </div>
   );
 }

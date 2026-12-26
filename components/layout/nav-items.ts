@@ -44,7 +44,7 @@ export const GUEST_NAV_ITEMS: NavItem[] = [
     icon: PlusCircle,
   },
   {
-    label: "Nearby stock",
+    label: "Coverage",
     href: "/nearby-stock",
     icon: Search,
   },

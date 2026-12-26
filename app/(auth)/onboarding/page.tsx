@@ -124,7 +124,7 @@ export default function OnboardingPage() {
             Register your shop or factory
           </h1>
           <p className="text-sm text-muted-foreground">
-            Contact details stay hidden until a request is accepted.
+            Used by PartPing only. Never shown to buyers or suppliers.
           </p>
         </div>
 

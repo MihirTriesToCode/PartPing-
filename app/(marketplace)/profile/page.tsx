@@ -152,7 +152,7 @@ export default function ProfilePage() {
           <CardContent className="p-0">
             <div className="divide-y divide-black font-mono text-xs">
               <div className="grid grid-cols-[150px_1fr]">
-                <div className="border-r border-black bg-neutral-50 px-3 py-2.5 font-bold uppercase">
+                <div className="border-r border-black bg-secondary px-3 py-2.5 font-bold uppercase">
                   TYPE
                 </div>
                 <div className="px-3 py-2.5 uppercase">
@@ -160,13 +160,13 @@ export default function ProfilePage() {
                 </div>
               </div>
               <div className="grid grid-cols-[150px_1fr]">
-                <div className="border-r border-black bg-neutral-50 px-3 py-2.5 font-bold uppercase">
+                <div className="border-r border-black bg-secondary px-3 py-2.5 font-bold uppercase">
                   AREA
                 </div>
                 <div className="px-3 py-2.5">{industrialArea || "—"}</div>
               </div>
               <div className="grid grid-cols-[150px_1fr]">
-                <div className="border-r border-black bg-neutral-50 px-3 py-2.5 font-bold uppercase">
+                <div className="border-r border-black bg-secondary px-3 py-2.5 font-bold uppercase">
                   EMAIL
                 </div>
                 <div className="px-3 py-2.5">{userEmail ?? "—"}</div>
@@ -178,7 +178,7 @@ export default function ProfilePage() {
               className="divide-y divide-black border-t border-black"
             >
               <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr]">
-                <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                <div className="border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                   CONTACT NAME *
                 </div>
                 <div className="p-1.5">
@@ -194,7 +194,7 @@ export default function ProfilePage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr]">
-                <div className="border-b border-black bg-neutral-50 px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
+                <div className="border-b border-black bg-secondary px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest sm:border-b-0 sm:border-r">
                   MOBILE (+91) *
                 </div>
                 <div className="p-1.5">
@@ -211,12 +211,12 @@ export default function ProfilePage() {
               </div>
 
               {(error || savedMsg) && (
-                <div className="bg-neutral-100 px-3 py-2.5 font-mono text-xs font-bold">
+                <div className="bg-muted px-3 py-2.5 font-mono text-xs font-bold">
                   {error || savedMsg}
                 </div>
               )}
 
-              <div className="flex flex-wrap gap-3 bg-neutral-50 p-4">
+              <div className="flex flex-wrap gap-3 bg-secondary p-4">
                 <Button type="submit" disabled={saving || !orgId}>
                   {saving ? "SAVING..." : "SAVE CHANGES"}
                 </Button>

@@ -11,11 +11,11 @@ export function AppShell({
   isAuthenticated: boolean;
 }) {
   return (
-    <div className="min-h-screen bg-white text-black">
+    <div className="min-h-screen bg-background text-black">
       <DesktopSidebar isAuthenticated={isAuthenticated} />
 
       <div className="flex min-h-screen flex-col md:pl-64">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-black bg-white px-4 md:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-black bg-background px-4 md:hidden">
           <Link href="/" className="text-lg font-bold tracking-tight">
             PARTPING
           </Link>

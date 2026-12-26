@@ -18,14 +18,3 @@ export function normalizeIndianPhone(raw: string): string | null {
 
   return `+91${tenDigits}`;
 }
-
-export function formatTelUrl(phone: string): string {
-  const normalized = normalizeIndianPhone(phone) ?? phone.replace(/\s+/g, "");
-  return `tel:${normalized}`;
-}
-
-export function formatWhatsAppUrl(phone: string, message: string): string {
-  const normalized = normalizeIndianPhone(phone) ?? phone;
-  const digitsOnly = normalized.replace(/\D/g, "");
-  return `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}`;
-}

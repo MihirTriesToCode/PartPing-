@@ -8,8 +8,8 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: "bg-black text-white",
-        outline: "bg-white text-black",
-        muted: "bg-neutral-100 text-neutral-700",
+        outline: "bg-card text-black",
+        muted: "bg-secondary text-neutral-700",
         /* Safety orange signal badge for urgency & live status only */
         status: "border-black bg-[#FF5B00] text-white",
       },

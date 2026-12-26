@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { formatWorkOrderId } from "@/lib/draft-request";
 import { AuthGateSheet } from "@/components/auth/auth-gate-sheet";
 import {
   HaveItSheet,
@@ -12,7 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 function formatElapsed(createdAt: string, nowMs: number): string {
   const diffSec = Math.max(
@@ -37,8 +36,7 @@ function sortTargets(list: IncomingTargetItem[]): IncomingTargetItem[] {
       (URGENCY_RANK[a.urgency] ?? 2) - (URGENCY_RANK[b.urgency] ?? 2);
     if (uDiff !== 0) return uDiff;
     return (
-      new Date(b.request_created_at).getTime() -
-      new Date(a.request_created_at).getTime()
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
   });
 }
@@ -63,23 +61,17 @@ export default function IncomingPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const markUnseenAsSeen = useCallback(
-    async (items: IncomingTargetItem[], currentOrgId: string) => {
-      const unseenIds = items
-        .filter((item) => !item.seen_at)
-        .map((item) => item.target_id);
+  const markUnseenAsSeen = useCallback(async (items: IncomingTargetItem[]) => {
+    const unseen = items.filter((item) => !item.seen_at);
+    if (unseen.length === 0) return;
 
-      if (unseenIds.length === 0) return;
-
-      const supabase = createClient();
-      await supabase
-        .from("request_targets")
-        .update({ seen_at: new Date().toISOString() })
-        .eq("org_id", currentOrgId)
-        .in("id", unseenIds);
-    },
-    []
-  );
+    const supabase = createClient();
+    await Promise.all(
+      unseen.map((item) =>
+        supabase.rpc("mark_target_seen", { p_target_id: item.target_id })
+      )
+    );
+  }, []);
 
   const loadIncoming = useCallback(
     async (highlightNew = false) => {
@@ -92,25 +84,17 @@ export default function IncomingPage() {
 
         if (!user) return;
 
-        const { data: org } = await supabase
-          .from("organizations")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
-
-        if (!org?.id) {
+        const { data: myOrgId } = await supabase.rpc("current_org_id");
+        if (!myOrgId) {
           setOrgId(null);
           setNeedsOnboarding(true);
           return;
         }
 
-        setOrgId(org.id);
+        setOrgId(myOrgId);
         setNeedsOnboarding(false);
 
-        const { data, error: rpcErr } = await supabase.rpc(
-          "get_incoming_targets",
-          { p_org_id: org.id }
-        );
+        const { data, error: rpcErr } = await supabase.rpc("get_my_incoming");
 
         if (rpcErr) throw rpcErr;
 
@@ -141,11 +125,10 @@ export default function IncomingPage() {
           setTargets(nextList);
         }
 
-        void markUnseenAsSeen(nextList, org.id);
+        void markUnseenAsSeen(nextList);
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Could not load incoming pings."
-        );
+        console.error(err);
+        setError(getErrorMessage(err, "Could not load incoming pings."));
       } finally {
         setLoading(false);
       }
@@ -157,7 +140,7 @@ export default function IncomingPage() {
     void loadIncoming(false);
   }, [loadIncoming]);
 
-  // Supabase Realtime subscription for new request_targets & request updates
+  // Own-org request_targets Realtime subscription
   useEffect(() => {
     if (!orgId) return;
 
@@ -176,17 +159,6 @@ export default function IncomingPage() {
           void loadIncoming(true);
         }
       )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "requests",
-        },
-        () => {
-          void loadIncoming(false);
-        }
-      )
       .subscribe();
 
     return () => {
@@ -195,29 +167,19 @@ export default function IncomingPage() {
   }, [orgId, loadIncoming]);
 
   async function handleCantHelp(requestId: string) {
-    if (!orgId) {
-      setNeedsOnboarding(true);
-      return;
-    }
-
     setDecliningId(requestId);
     setError(null);
     try {
       const supabase = createClient();
-      const { error: upsertErr } = await supabase.from("responses").upsert(
-        {
-          request_id: requestId,
-          org_id: orgId,
-          status: "cant_help",
-        },
-        { onConflict: "request_id,org_id" }
-      );
-      if (upsertErr) throw upsertErr;
+      const { error: rpcErr } = await supabase.rpc("respond_to_request", {
+        p_request_id: requestId,
+        p_status: "cant_help",
+      });
+      if (rpcErr) throw rpcErr;
       await loadIncoming(false);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not update response."
-      );
+      console.error(err);
+      setError(getErrorMessage(err, "Could not update response."));
     } finally {
       setDecliningId(null);
     }
@@ -228,7 +190,7 @@ export default function IncomingPage() {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black pb-4">
         <div>
           <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-neutral-500">
-            REALTIME DISPATCH QUEUE
+            DOUBLE-BLIND DISPATCH QUEUE
           </p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight md:text-4xl">
             Incoming
@@ -238,7 +200,7 @@ export default function IncomingPage() {
       </div>
 
       {error && (
-        <div className="border border-black bg-neutral-100 p-3 font-mono text-xs font-bold">
+        <div className="border border-black bg-muted p-3 font-mono text-xs font-bold">
           {error}
         </div>
       )}
@@ -263,7 +225,6 @@ export default function IncomingPage() {
       ) : (
         <div className="space-y-4">
           {targets.map((target) => {
-            const workOrderId = formatWorkOrderId(target.request_id);
             const isHighlighted = highlightedIds.has(target.target_id);
             const specEntries = Object.entries(target.specs ?? {});
 
@@ -279,14 +240,12 @@ export default function IncomingPage() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-widest text-neutral-500">
-                        <span>{workOrderId}</span>
+                        <span>{target.public_code}</span>
                         <span>·</span>
-                        <span>{target.distance_km} KM</span>
-                        <span>·</span>
-                        <span>{target.requester_area}</span>
+                        <span>{target.distance_band}</span>
                         <span>·</span>
                         <span className="text-black">
-                          {formatElapsed(target.request_created_at, nowMs)}
+                          {formatElapsed(target.created_at, nowMs)}
                         </span>
                       </div>
                       <CardTitle className="mt-1 text-xl font-bold">
@@ -315,22 +274,23 @@ export default function IncomingPage() {
                 </CardHeader>
 
                 <CardContent className="space-y-4">
-                  {/* Photo + Specs Row */}
+                  {/* Photo (via short-lived signed proxy) + Specs Row */}
                   <div className="flex flex-col gap-3 sm:flex-row">
-                    {target.photo_url && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={target.photo_url}
-                        alt={target.title}
-                        className="h-24 w-24 shrink-0 border border-black object-cover"
-                      />
-                    )}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/photo/${target.request_id}`}
+                      alt=""
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                      className="h-24 w-24 shrink-0 border border-black object-cover"
+                    />
                     <div className="flex-1 border border-black">
                       <div className="grid grid-cols-2 divide-x divide-y divide-neutral-200 font-mono text-xs">
-                        <div className="bg-neutral-50 px-2.5 py-1.5 font-bold uppercase">
+                        <div className="bg-secondary px-2.5 py-1.5 font-bold uppercase">
                           CATEGORY: {target.category}
                         </div>
-                        <div className="bg-neutral-50 px-2.5 py-1.5 font-bold uppercase">
+                        <div className="bg-secondary px-2.5 py-1.5 font-bold uppercase">
                           QTY NEEDED: {target.quantity}
                         </div>
                         {specEntries.map(([k, v]) => (
@@ -372,8 +332,8 @@ export default function IncomingPage() {
                         <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-neutral-600">
                           YOU RESPONDED:{" "}
                           {target.my_response_status.replace("_", " ")}
-                          {target.my_response_price !== null
-                            ? ` · ₹${target.my_response_price}`
+                          {target.my_price !== null
+                            ? ` · ₹${target.my_price}`
                             : ""}
                         </span>
                       )}
@@ -381,7 +341,7 @@ export default function IncomingPage() {
                   ) : (
                     <Link href={`/requests/${target.request_id}`}>
                       <Button size="sm" variant="outline">
-                        OPEN {workOrderId} &amp; CONTACT
+                        OPEN {target.public_code} HANDOVER
                       </Button>
                     </Link>
                   )}
@@ -394,7 +354,6 @@ export default function IncomingPage() {
 
       <HaveItSheet
         target={activeHaveIt}
-        orgId={orgId}
         onClose={() => setActiveHaveIt(null)}
         onSubmitted={() => {
           void loadIncoming(false);
